@@ -110,6 +110,11 @@ prescribes specific power and converts it to layer power using mass. The Gaussia
 width is always interpreted in base-10 log pressure; no hidden factor of $\ln 10$
 is applied.
 
+All four profiles are first restricted to the shared active mask described below.
+Their normalisation sums include only active layers, so truncation does not change
+the requested column-integrated power $Q_j$. Sources and specific powers are exactly
+zero outside the window.
+
 For column area fractions $w_j$, prescribed redistribution must satisfy
 
 ```math
@@ -223,8 +228,58 @@ redistribution_relaxation = 0.5
 ```
 
 Dynamic schemes require identical pressure grids, exactly two columns, explicit area
-weights, and exactly one `day` and one `night` role. Prescribed schemes default to
-equal area weights if they are omitted.
+weights, and exactly one `day` and one `night` role. All schemes require one role per
+column chosen from `day`, `night`, and `terminator`; prescribed modes require at least
+one day and one night. Prescribed schemes default to equal area weights if omitted.
+
+## Frozen vertical redistribution window
+
+Horizontal redistribution is active only where layer-centre pressure obeys
+
+```math
+p_{\mathrm{top}}\leq p_i\leq p_{\mathrm{bottom}}.
+```
+
+The same two scalar pressures and active-layer mask apply to every column and every
+redistribution scheme. `redistribution_power`, `redistribution_q`, and circulation
+mass flux are exactly zero outside this mask. For `day_night_circulation`, the
+upper and lower return branches are constructed only within the mask, which must
+contain at least two layers.
+
+By default AGNI diagnoses the bounds once, after the initial temperature and
+composition have been established, and freezes them for the entire globe solve.
+For column $j$, its TOA outgoing LW band fluxes define normalised weights $f_{jb}$.
+The column broadband transmissivity and area-weighted common profile are
+
+```math
+\mathcal T_j(p)=\sum_b f_{jb}\exp[-\tau_{jb}(p)],\qquad
+\tau_{\mathrm{eff}}(p)=-\ln\left[\sum_j w_j\mathcal T_j(p)\right].
+```
+
+The first crossings of `redistribution_tau_top` (default 0.01) and
+`redistribution_tau_bottom` (default 10) define the two pressures. SOCRATES obtains
+band optical depths with a dedicated LW contribution-function calculation. The grey
+scheme instead evaluates the pure-LW cumulative depth
+$\sum_i\kappa_{\mathrm{LW}}\Delta p_i/g_i$ and never includes SW opacity.
+Missing crossings are clamped to TOA or BOA with a warning. A coarse-grid window
+without a layer centre is expanded to its nearest layer with a warning; invalid,
+non-finite, or severely non-monotonic optical-depth data fail initialisation.
+
+To bypass the diagnostic calculation, provide both bounds in bar:
+
+```toml
+redistribution_ptop = 1e-3
+redistribution_pbottom = 10.0
+```
+
+Explicit pressures override the tau thresholds. They constrain only the horizontal
+redistribution source and do not alter the independent single-column `deep_heating`.
+Optical depth therefore selects *where* exchange is allowed, not its efficiency:
+the scheme-specific amplitude still represents competition between radiative and
+advective or wave timescales. See
+[Perez-Becker & Showman (2013)](https://arxiv.org/abs/1306.4673),
+[Koll & Abbot (2016)](https://arxiv.org/abs/1605.01066), and
+[Koll (2019)](https://arxiv.org/abs/1907.13145) for the relevant scaling arguments.
 
 ## Solver coupling and diagnostics
 
@@ -246,7 +301,14 @@ Each column NetCDF file contains:
 * `redist_power` -- $S_i$ in W m$^{-2}$;
 * `redist_q` -- $q_i$ in W kg$^{-1}$;
 * `redist_mass_flux` -- the signed circulation profile in kg m$^{-2}$ s$^{-1}$;
-* global attributes for scheme, form, role, and area weight.
+* `redist_tau_eff` -- the frozen common effective LW optical-depth profile (NaN when
+  explicit pressure bounds intentionally bypass the RT diagnostic);
+* global attributes for scheme, form, role, area weight, boundary mode, boundary
+  pressures, tau thresholds, and direction status.
+
+The direction diagnostic expects every day column to lose net energy and every night
+column to gain it; terminators are unrestricted. A reversal is preserved rather than
+clipped, emits a prominent warning, and records `redistribution_direction_ok=false`.
 
 `fl_tot` continues to contain only resolved vertical fluxes. `hrate` includes both
 vertical flux convergence and redistribution.

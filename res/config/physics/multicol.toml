@@ -27,6 +27,14 @@ title = "Multicolumn example"
         area_weights = [0.25, 0.25, 0.25, 0.25]         # fractions of global area; sum to one
         column_roles = ["day", "day", "terminator", "night"]
 
+        # Shared frozen vertical window. By default AGNI diagnoses pressures at
+        # effective broadband LW optical depths 0.01 and 10 after initialisation.
+        redistribution_tau_top = 0.01
+        redistribution_tau_bottom = 10.0
+        # To override the automatic window, provide both pressures in bar:
+        # redistribution_ptop = 1e-3
+        # redistribution_pbottom = 10.0
+
         # Prescribed schemes: "constant" or "log_pressure_gaussian".
         # Dynamic two-column schemes: "static_energy_wind" or "day_night_circulation".
         redistribution_sol_type = "log_pressure_gaussian"

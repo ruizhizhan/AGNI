@@ -38,6 +38,7 @@ index.html
 # Output files
 scratch
 scratch/
+output_files/
 test/out/
 out/*
 runtime.sf

@@ -42,7 +42,10 @@ function _prescribed_cfg(; sol_type::String="constant", form::String="flux",
         "redistribution_sol_type" => sol_type,
         "redistribution_form" => form,
         "area_weights" => area_weights,
+        "column_roles" => ["day", "night"],
         "redistribution_power" => power,
+        "redistribution_ptop" => 1e-6,
+        "redistribution_pbottom" => 1.0,
     )
     if sol_type == "log_pressure_gaussian"
         cfg["redistribution_pmid"] = [1e-2, 1e-2]
@@ -70,8 +73,38 @@ end
         cfg = _prescribed_cfg()
         redist = multicol.configure_redistribution(cfg, 2, 6.4e6)
         @test !isnothing(redist)
+        @test redist.boundary_mode == "pressure"
+        @test isapprox(redist.ptop, 0.1; rtol=0.0, atol=1e-15)
+        @test isapprox(redist.pbottom, 1e5; rtol=0.0, atol=1e-10)
+        @test isapprox(redist.tau_top, 0.01; rtol=0.0, atol=1e-15)
+        @test isapprox(redist.tau_bottom, 10.0; rtol=0.0, atol=1e-14)
         @test isapprox(sum(redist.area_weights), 1.0; rtol=0.0, atol=1e-12)
         @test isapprox(sum(redist.area_weights .* redist.power), 0.0; rtol=0.0, atol=1e-12)
+
+        automatic = _prescribed_cfg()
+        delete!(automatic, "redistribution_ptop")
+        delete!(automatic, "redistribution_pbottom")
+        automatic_redist = multicol.configure_redistribution(automatic, 2, 6.4e6)
+        @test automatic_redist.boundary_mode == "optical_depth"
+        @test isapprox(automatic_redist.tau_top, 0.01; rtol=0.0, atol=1e-15)
+        @test isapprox(automatic_redist.tau_bottom, 10.0; rtol=0.0, atol=1e-14)
+
+        missing_pair = _prescribed_cfg()
+        delete!(missing_pair, "redistribution_pbottom")
+        @test isnothing(multicol.configure_redistribution(missing_pair, 2, 6.4e6))
+
+        bad_tau = _prescribed_cfg()
+        bad_tau["redistribution_tau_top"] = 10.0
+        bad_tau["redistribution_tau_bottom"] = 1.0
+        @test isnothing(multicol.configure_redistribution(bad_tau, 2, 6.4e6))
+
+        missing_roles = _prescribed_cfg()
+        delete!(missing_roles, "column_roles")
+        @test isnothing(multicol.configure_redistribution(missing_roles, 2, 6.4e6))
+
+        invalid_role = _prescribed_cfg()
+        invalid_role["column_roles"] = ["dayside", "night"]
+        @test isnothing(multicol.configure_redistribution(invalid_role, 2, 6.4e6))
 
         legacy = Dict{String,Any}("redistribution_sol_type" => "constant",
                                     "redist_flux" => [-1.0, 1.0])
@@ -95,6 +128,37 @@ end
         incompatible = _prescribed_cfg()
         incompatible["redistribution_mass_flux"] = 1e-4
         @test isnothing(multicol.configure_redistribution(incompatible, 2, 6.4e6))
+    end
+
+    # Two spectrally distinct columns discriminate the required nested band-flux
+    # and area weighting from equal-band or arithmetic optical-depth averaging.
+    @testset "broadband_optical_depth_is_flux_and_area_weighted" begin
+        tau_1 = [0.0 0.0; 0.2 1.0; 1.0 3.0]
+        tau_2 = [0.0 0.0; 0.5 0.1; 2.0 0.4]
+        flux_1 = [3.0, 1.0]
+        flux_2 = [1.0, 4.0]
+        weights = [0.25, 0.75]
+        expected_trans = @. 0.25 * (0.75 * exp(-tau_1[:, 1]) + 0.25 * exp(-tau_1[:, 2])) +
+                                0.75 * (0.2 * exp(-tau_2[:, 1]) + 0.8 * exp(-tau_2[:, 2]))
+        tau_eff = multicol.effective_optical_depth([tau_1, tau_2],
+                                                    [flux_1, flux_2], weights)
+        @test all(isapprox.(tau_eff, -log.(expected_trans); rtol=0.0, atol=1e-14))
+        wrong_equal_band = -log.(0.25 .* vec(sum(exp.(-tau_1), dims=2) ./ 2.0) .+
+                                    0.75 .* vec(sum(exp.(-tau_2), dims=2) ./ 2.0))
+        @test maximum(abs.(tau_eff .- wrong_equal_band)) > 0.05
+        @test all(diff(tau_eff) .>= 0.0)
+        thick_tau = multicol.effective_optical_depth(
+            [reshape([0.0, 1000.0], :, 1)], [[1.0]], [1.0])
+        @test all(isfinite, thick_tau)
+        @test thick_tau[end] > 700.0
+        @test_throws DomainError multicol.effective_optical_depth(
+            [[0.0; 1.0; 0.1;;]], [[1.0]], [1.0])
+        @test_throws DomainError multicol.effective_optical_depth(
+            [[0.0; NaN; 1.0;;]], [[1.0]], [1.0])
+        @test_throws DomainError multicol.effective_optical_depth(
+            [[-1.0; 0.0; 1.0;;]], [[1.0]], [1.0])
+        @test_throws DomainError multicol.effective_optical_depth(
+            [reshape([0.0, 1.0], :, 1)], [[0.0]], [1.0])
     end
 
     # The four prescribed combinations must integrate to the requested column power.
@@ -146,6 +210,8 @@ end
             "redistribution_wind_speed" => 20.0,
             "redistribution_length_scale" => 1.0e7,
             "redistribution_relaxation" => 0.5,
+            "redistribution_ptop" => 1e-6,
+            "redistribution_pbottom" => 1.0,
         )
         globe = _construct_globe(atmos, cfg)
         @test maximum(abs.(globe.atmos_arr[1].redistribution_power)) < 1e-10
@@ -192,6 +258,8 @@ end
             "area_weights" => [0.4, 0.6],
             "column_roles" => ["day", "night"],
             "redistribution_mass_flux" => 2e-4,
+            "redistribution_ptop" => 1e-6,
+            "redistribution_pbottom" => 1.0,
         )
         globe = _construct_globe(atmos, cfg)
         composition_before = copy(globe.atmos_arr[1].gas_vmr["N2"])
@@ -204,6 +272,159 @@ end
         @test all(isapprox.(globe.atmos_arr[1].gas_vmr["N2"], composition_before;
                             rtol=0.0, atol=1e-15))
         multicol.deconstruct!(globe)
+    end
+
+    # A mid-atmosphere explicit window must bound all four schemes without changing
+    # prescribed total power or dynamic layer-by-layer conservation.
+    @testset "shared_vertical_window_bounds_all_four_schemes" begin
+        atmos = _make_grey_atmos(nlev_c=20)
+        for sol_type in ("constant", "log_pressure_gaussian")
+            cfg = _prescribed_cfg(sol_type=sol_type, form="q")
+            cfg["redistribution_ptop"] = 1e-3
+            cfg["redistribution_pbottom"] = 0.1
+            globe = _construct_globe(atmos, cfg)
+            mask = globe.redistribution.active_mask
+            @test any(mask) && any(.!mask)
+            for column in globe.atmos_arr
+                @test all(iszero, column.redistribution_power[.!mask])
+                @test all(iszero, column.redistribution_q[.!mask])
+            end
+            @test isapprox(sum(globe.atmos_arr[1].redistribution_power), -30.0;
+                            rtol=0.0, atol=1e-10)
+            @test isapprox(sum(globe.atmos_arr[2].redistribution_power), 10.0;
+                            rtol=0.0, atol=1e-10)
+            multicol.deconstruct!(globe)
+        end
+
+        wind_cfg = Dict{String,Any}(
+            "redistribution_sol_type" => "static_energy_wind",
+            "area_weights" => [0.25, 0.75],
+            "column_roles" => ["day", "night"],
+            "redistribution_wind_speed" => 20.0,
+            "redistribution_ptop" => 1e-3,
+            "redistribution_pbottom" => 0.1,
+        )
+        wind_globe = _construct_globe(atmos, wind_cfg)
+        wind_globe.atmos_arr[1].tmp .+= 100.0
+        atmosphere.calc_layer_props!(wind_globe.atmos_arr[1])
+        @test multicol.set_redist!(wind_globe; apply_relaxation=false)
+        mask = wind_globe.redistribution.active_mask
+        @test all(iszero, wind_globe.atmos_arr[1].redistribution_power[.!mask])
+        @test all(iszero, wind_globe.atmos_arr[2].redistribution_q[.!mask])
+        @test maximum(abs.(0.25 .* wind_globe.atmos_arr[1].redistribution_power .+
+                            0.75 .* wind_globe.atmos_arr[2].redistribution_power)) < 1e-10
+        multicol.deconstruct!(wind_globe)
+
+        circulation_cfg = Dict{String,Any}(
+            "redistribution_sol_type" => "day_night_circulation",
+            "area_weights" => [0.4, 0.6],
+            "column_roles" => ["day", "night"],
+            "redistribution_mass_flux" => 2e-4,
+            "redistribution_ptop" => 1e-3,
+            "redistribution_pbottom" => 0.1,
+        )
+        circulation_globe = _construct_globe(atmos, circulation_cfg)
+        mask = circulation_globe.redistribution.active_mask
+        mass_flux = circulation_globe.atmos_arr[1].redistribution_mass_flux
+        @test all(iszero, mass_flux[.!mask])
+        @test all(iszero, circulation_globe.atmos_arr[1].redistribution_power[.!mask])
+        @test isapprox(sum(mass_flux[mask]), 0.0; rtol=0.0, atol=1e-15)
+        @test maximum(abs.(0.4 .* circulation_globe.atmos_arr[1].redistribution_power .+
+                            0.6 .* circulation_globe.atmos_arr[2].redistribution_power)) < 1e-10
+        multicol.deconstruct!(circulation_globe)
+    end
+
+    # Identical grey columns have an analytic common pure-LW profile; changing opacity
+    # after initialisation must not move the frozen window, and absent crossings clamp.
+    @testset "automatic_window_is_common_clamped_and_frozen" begin
+        atmos = _make_grey_atmos(nlev_c=24)
+        cfg = _prescribed_cfg()
+        delete!(cfg, "redistribution_ptop")
+        delete!(cfg, "redistribution_pbottom")
+        cfg["redistribution_tau_top"] = 0.02
+        cfg["redistribution_tau_bottom"] = 2.0
+        globe = _construct_globe(atmos, cfg)
+        redist = globe.redistribution
+        expected_tau = multicol.grey_lw_optical_depth(globe.atmos_arr[1])
+        original_sw = globe.atmos_arr[1].κ_grey_sw
+        globe.atmos_arr[1].κ_grey_sw = 100.0 * max(original_sw, 1e-6)
+        @test all(isapprox.(multicol.grey_lw_optical_depth(globe.atmos_arr[1]), expected_tau;
+                            rtol=0.0, atol=1e-12))
+        globe.atmos_arr[1].κ_grey_sw = original_sw
+        @test redist.boundary_initialized
+        @test all(isapprox.(redist.tau_eff, expected_tau; rtol=0.0, atol=1e-12))
+        @test all(all(isapprox.(column.redistribution_tau_eff, redist.tau_eff;
+                                rtol=0.0, atol=1e-14)) for column in globe.atmos_arr)
+        frozen_ptop = redist.ptop
+        frozen_pbottom = redist.pbottom
+        frozen_mask = copy(redist.active_mask)
+        frozen_tau = copy(redist.tau_eff)
+        globe.atmos_arr[1].κ_grey_lw *= 100.0
+        @test multicol.initialize_redistribution!(globe)
+        @test isapprox(redist.ptop, frozen_ptop; rtol=0.0, atol=1e-14)
+        @test isapprox(redist.pbottom, frozen_pbottom; rtol=0.0, atol=1e-14)
+        @test redist.active_mask == frozen_mask
+        @test all(isapprox.(redist.tau_eff, frozen_tau; rtol=0.0, atol=1e-14))
+        multicol.deconstruct!(globe)
+
+        clamp_cfg = _prescribed_cfg()
+        delete!(clamp_cfg, "redistribution_ptop")
+        delete!(clamp_cfg, "redistribution_pbottom")
+        clamp_cfg["redistribution_tau_top"] = 1e8
+        clamp_cfg["redistribution_tau_bottom"] = 1e9
+        clamp_globe = _construct_globe(atmos, clamp_cfg)
+        @test isapprox(clamp_globe.redistribution.ptop, clamp_globe.atmos_arr[1].pl[1];
+                        rtol=0.0, atol=1e-14)
+        @test isapprox(clamp_globe.redistribution.pbottom, clamp_globe.atmos_arr[1].pl[end];
+                        rtol=0.0, atol=1e-10)
+        multicol.deconstruct!(clamp_globe)
+
+        # Bounds placed strictly between adjacent centres exercise the documented
+        # coarse-grid expansion while retaining the prescribed integrated power.
+        coarse_cfg = _prescribed_cfg()
+        coarse_cfg["redistribution_ptop"] = 1.1 * atmos.p[8] / 1e5
+        coarse_cfg["redistribution_pbottom"] = atmos.p[9] / (1.1e5)
+        coarse_globe = _construct_globe(atmos, coarse_cfg)
+        @test count(coarse_globe.redistribution.active_mask) == 1
+        @test isapprox(sum(coarse_globe.atmos_arr[1].redistribution_power), -30.0;
+                        rtol=0.0, atol=1e-10)
+        multicol.deconstruct!(coarse_globe)
+    end
+
+    # A conservative but intentionally reversed prescribed exchange must remain
+    # numerically untouched while setting the shared diagnostic state to false.
+    @testset "direction_reversal_is_preserved_and_reported" begin
+        atmos = _make_grey_atmos()
+        cfg = _prescribed_cfg(power=[30.0, -10.0])
+        globe_ref = Ref{Any}()
+        @test_logs (:warn, r"Heat redistribution has reversed net direction") match_mode=:any begin
+            globe_ref[] = _construct_globe(atmos, cfg)
+        end
+        globe = globe_ref[]
+        @test sum(globe.atmos_arr[1].redistribution_power) > 0.0
+        @test sum(globe.atmos_arr[2].redistribution_power) < 0.0
+        @test !globe.redistribution.direction_ok
+        @test all(!column.redistribution_direction_ok for column in globe.atmos_arr)
+        @test multicol.redistribution_is_conservative(globe)
+        multicol.deconstruct!(globe)
+    end
+
+    # A pressure window with only one layer cannot represent two circulation branches
+    # and therefore defines an explicit construction failure rather than silent leakage.
+    @testset "circulation_rejects_a_one_layer_window" begin
+        atmos = _make_grey_atmos(nlev_c=15)
+        centre = atmos.p[6] / 1e5
+        cfg = Dict{String,Any}(
+            "redistribution_sol_type" => "day_night_circulation",
+            "area_weights" => [0.5, 0.5],
+            "column_roles" => ["day", "night"],
+            "redistribution_mass_flux" => 2e-4,
+            "redistribution_ptop" => centre * 0.99,
+            "redistribution_pbottom" => centre * 1.01,
+        )
+        redist = multicol.configure_redistribution(cfg, 2, atmos.rp)
+        globe = multicol.Globe_t()
+        @test !multicol.construct!(globe, atmos, [0.0, 180.0], [0.0, 0.0], redist)
     end
 
     # Globe construction preserves independent deep-heating state and the generic

@@ -21,6 +21,7 @@ module multicol
     # Local files
     import ..atmosphere
     import ..species
+    import ..energy
     import ..energy: skin_depth
 
     const REDIST_PRESCRIBED = ("constant", "log_pressure_gaussian")
@@ -39,6 +40,15 @@ module multicol
         length_scale::Float64             # characteristic exchange length [m]
         mass_flux::Float64               # overturning mass-flux amplitude [kg m-2 s-1]
         relaxation::Float64              # Picard under-relaxation factor
+        boundary_mode::String            # "optical_depth" or explicit "pressure"
+        ptop::Float64                    # active-window top pressure [Pa]
+        pbottom::Float64                 # active-window bottom pressure [Pa]
+        tau_top::Float64                 # automatic top effective optical depth
+        tau_bottom::Float64              # automatic bottom effective optical depth
+        active_mask::BitVector           # active layer centres on the shared grid
+        tau_eff::Array{Float64,1}        # frozen shared effective LW optical depth at edges
+        boundary_initialized::Bool       # true after pressure bounds and mask are frozen
+        direction_ok::Bool               # day loses and night gains in column-integrated power
     end
 
     """Return true for redistribution modes that depend on the evolving column states."""
@@ -139,21 +149,63 @@ module multicol
             return nothing
         end
 
-        if haskey(cfg, "column_roles") && !(cfg["column_roles"] isa AbstractVector)
+        if !haskey(cfg, "column_roles")
+            @error "Config: redistribution requires `planet.globe.column_roles`"
+            return nothing
+        end
+        if !(cfg["column_roles"] isa AbstractVector)
             @error "Config: column_roles must be an array of strings"
             return nothing
         end
-        if haskey(cfg, "column_roles") && any(x -> !(x isa AbstractString), cfg["column_roles"])
+        if any(x -> !(x isa AbstractString), cfg["column_roles"])
             @error "Config: column_roles must contain only strings"
             return nothing
         end
-        roles = haskey(cfg, "column_roles") ? lowercase.(strip.(String.(cfg["column_roles"]))) : fill("column", ncol)
+        roles = lowercase.(strip.(String.(cfg["column_roles"])))
         if length(roles) != ncol
             @error "Config: column_roles must contain one value per column"
             return nothing
         end
+        allowed_roles = ("day", "night", "terminator")
+        if any(role -> !(role in allowed_roles), roles)
+            @error "Config: column_roles values must be day, night, or terminator"
+            return nothing
+        end
         if dynamic && ((count(==("day"), roles) != 1) || (count(==("night"), roles) != 1))
             @error "Config: dynamic redistribution requires exactly one day and one night column"
+            return nothing
+        end
+        if !dynamic && ((count(==("day"), roles) < 1) || (count(==("night"), roles) < 1))
+            @error "Config: prescribed redistribution requires at least one day and one night column"
+            return nothing
+        end
+
+        has_ptop = haskey(cfg, "redistribution_ptop")
+        has_pbottom = haskey(cfg, "redistribution_pbottom")
+        if has_ptop != has_pbottom
+            @error "Config: redistribution_ptop and redistribution_pbottom must be provided together"
+            return nothing
+        end
+        boundary_mode = has_ptop ? "pressure" : "optical_depth"
+        ptop = 0.0
+        pbottom = 0.0
+        if has_ptop
+            ptop_cfg = _cfg_number(cfg, "redistribution_ptop")
+            pbottom_cfg = _cfg_number(cfg, "redistribution_pbottom")
+            (isnothing(ptop_cfg) || isnothing(pbottom_cfg)) && return nothing
+            ptop = ptop_cfg * 1e5
+            pbottom = pbottom_cfg * 1e5
+            if !isfinite(ptop) || !isfinite(pbottom) || (ptop <= 0.0) || (pbottom <= ptop)
+                @error "Config: redistribution pressure bounds must satisfy 0 < ptop < pbottom"
+                return nothing
+            end
+        end
+        tau_top = _cfg_number(cfg, "redistribution_tau_top"; default=0.01)
+        tau_bottom = _cfg_number(cfg, "redistribution_tau_bottom"; default=10.0)
+        (isnothing(tau_top) || isnothing(tau_bottom)) && return nothing
+        if !isfinite(tau_top) || !isfinite(tau_bottom) || (tau_top < 0.0) ||
+                (tau_bottom <= tau_top)
+            @error "Config: redistribution optical-depth bounds must satisfy 0 <= tau_top < tau_bottom"
             return nothing
         end
 
@@ -247,9 +299,211 @@ module multicol
         end
 
         return Redistribution_t(sol_type, form, area_weights, roles, power, pmid, pwid,
-                                wind_speed, length_scale, mass_flux, relaxation)
+                                wind_speed, length_scale, mass_flux, relaxation,
+                                boundary_mode, ptop, pbottom, tau_top, tau_bottom,
+                                falses(0), Float64[], false, true)
     end
-    export Redistribution_t, configure_redistribution, is_dynamic
+    """Calculate a shared broadband LW optical-depth profile from column band data."""
+    function effective_optical_depth(tau_profiles::AbstractVector,
+                                        toa_band_fluxes::AbstractVector,
+                                        area_weights::AbstractVector{<:Real})::Array{Float64,1}
+        ncol = length(tau_profiles)
+        if (ncol == 0) || (length(toa_band_fluxes) != ncol) ||
+                (length(area_weights) != ncol)
+            throw(DimensionMismatch("Optical-depth columns, band fluxes, and area weights must align"))
+        end
+        if any(w -> !isfinite(w) || w <= 0.0, area_weights) ||
+                !isapprox(sum(area_weights), 1.0; rtol=1e-10, atol=1e-12)
+            throw(DomainError(area_weights, "Area weights must be positive, finite, and sum to one"))
+        end
+
+        nedge = size(tau_profiles[1], 1)
+        transmissivity = zeros(Float64, nedge)
+        for j in 1:ncol
+            tau = Matrix{Float64}(tau_profiles[j])
+            flux = Vector{Float64}(toa_band_fluxes[j])
+            if (size(tau, 1) != nedge) || (size(tau, 2) != length(flux))
+                throw(DimensionMismatch("Each optical-depth profile must have one column per LW band"))
+            end
+            if any(x -> !isfinite(x), tau) || any(x -> !isfinite(x) || x < 0.0, flux)
+                throw(DomainError(j, "Optical depths and outgoing LW band fluxes must be finite and non-negative"))
+            end
+            flux_total = sum(flux)
+            if !isfinite(flux_total) || (flux_total <= 0.0)
+                throw(DomainError(flux_total, "Outgoing TOA LW band flux must have a positive finite sum"))
+            end
+
+            tau_clean = similar(tau)
+            for b in axes(tau, 2)
+                scale = max(1.0, maximum(abs.(tau[:, b])))
+                if minimum(tau[:, b]) < -1e-10 * scale
+                    throw(DomainError(j, "LW optical depth is negative in column $j band $b"))
+                end
+                if any(diff(tau[:, b]) .< -1e-8 * scale)
+                    throw(DomainError(j, "LW optical depth is severely non-monotonic in column $j band $b"))
+                end
+                tau_clean[:, b] .= accumulate(max, max.(tau[:, b], 0.0))
+            end
+            band_weights = flux ./ flux_total
+            column_transmissivity = vec(exp.(-tau_clean) * band_weights)
+            transmissivity .+= Float64(area_weights[j]) .* column_transmissivity
+        end
+
+        if any(x -> !isfinite(x) || x < 0.0 || x > 1.0 + 1e-10, transmissivity)
+            throw(DomainError(transmissivity, "Broadband LW transmissivity is invalid"))
+        end
+        tau_eff = -log.(clamp.(transmissivity, floatmin(Float64), 1.0))
+        scale = max(1.0, maximum(abs.(tau_eff)))
+        if any(diff(tau_eff) .< -1e-8 * scale)
+            throw(DomainError(tau_eff, "Effective LW optical depth is severely non-monotonic"))
+        end
+        return accumulate(max, max.(tau_eff, 0.0))
+    end
+
+    """Return the pure-LW cumulative optical depth for a grey atmosphere."""
+    function grey_lw_optical_depth(atmos::atmosphere.Atmos_t)::Array{Float64,1}
+        tau = zeros(Float64, atmos.nlev_l)
+        if !isfinite(atmos.κ_grey_lw) || (atmos.κ_grey_lw < 0.0)
+            throw(DomainError(atmos.κ_grey_lw, "Grey LW opacity must be finite and non-negative"))
+        end
+        for i in 1:atmos.nlev_c
+            if !isfinite(atmos.g[i]) || (atmos.g[i] <= 0.0)
+                throw(DomainError(atmos.g[i], "Gravity must be positive and finite"))
+            end
+            tau[i+1] = tau[i] + atmos.κ_grey_lw * (atmos.pl[i+1] - atmos.pl[i]) / atmos.g[i]
+        end
+        return tau
+    end
+
+    function _crossing_pressure(pl::AbstractVector{<:Real}, tau::AbstractVector{<:Real},
+                                    target::Float64, boundary::Symbol)::Float64
+        idx = findfirst(x -> x >= target, tau)
+        if isnothing(idx)
+            if boundary == :top
+                @warn "Effective LW optical depth never reaches redistribution_tau_top=$target; clamping ptop to TOA"
+                return Float64(first(pl))
+            end
+            @warn "Effective LW optical depth never reaches redistribution_tau_bottom=$target; clamping pbottom to BOA"
+            return Float64(last(pl))
+        end
+        idx == 1 && return Float64(first(pl))
+        t0, t1 = Float64(tau[idx-1]), Float64(tau[idx])
+        if t1 <= t0
+            return Float64(pl[idx])
+        end
+        fraction = clamp((target - t0) / (t1 - t0), 0.0, 1.0)
+        return exp(log(Float64(pl[idx-1])) + fraction *
+                    (log(Float64(pl[idx])) - log(Float64(pl[idx-1]))))
+    end
+
+    function _set_active_mask!(redist::Redistribution_t, atmos::atmosphere.Atmos_t)::Bool
+        if (redist.pbottom < atmos.pl[1]) || (redist.ptop > atmos.pl[end])
+            @warn "Redistribution pressure window does not overlap the model atmosphere"
+            return false
+        end
+        if redist.ptop < atmos.pl[1]
+            if !isapprox(redist.ptop, atmos.pl[1]; rtol=1e-12, atol=0.0)
+                @warn "Redistribution ptop lies above the model domain; clamping it to TOA"
+            end
+            redist.ptop = atmos.pl[1]
+        end
+        if redist.pbottom > atmos.pl[end]
+            if !isapprox(redist.pbottom, atmos.pl[end]; rtol=1e-12, atol=0.0)
+                @warn "Redistribution pbottom lies below the model domain; clamping it to BOA"
+            end
+            redist.pbottom = atmos.pl[end]
+        end
+        redist.active_mask = BitVector((atmos.p .>= redist.ptop) .& (atmos.p .<= redist.pbottom))
+        if !any(redist.active_mask)
+            centre = sqrt(redist.ptop * redist.pbottom)
+            nearest = argmin(abs.(log.(atmos.p) .- log(centre)))
+            redist.ptop = min(redist.ptop, atmos.p[nearest])
+            redist.pbottom = max(redist.pbottom, atmos.p[nearest])
+            redist.active_mask[nearest] = true
+            @warn "Redistribution window contained no layer centre; expanding it to include layer $nearest"
+        end
+        if (redist.sol_type == "day_night_circulation") && (count(redist.active_mask) < 2)
+            @warn "day_night_circulation requires at least two active redistribution layers"
+            return false
+        end
+        return true
+    end
+
+    function _store_boundary_metadata!(globe)
+        redist = globe.redistribution
+        for atmos in globe.atmos_arr
+            atmos.redistribution_boundary_mode = redist.boundary_mode
+            atmos.redistribution_ptop_pa = redist.ptop
+            atmos.redistribution_pbottom_pa = redist.pbottom
+            atmos.redistribution_tau_top = redist.tau_top
+            atmos.redistribution_tau_bottom = redist.tau_bottom
+            atmos.redistribution_direction_ok = redist.direction_ok
+            atmos.redistribution_tau_eff .= redist.tau_eff
+        end
+    end
+
+    """
+    Determine and freeze the redistribution pressure window, then initialise sources.
+
+    Automatic boundaries use one LW radiative-transfer evaluation per SOCRATES
+    column. Grey columns use the analytic pure-LW optical depth and never mix in SW.
+    Repeated calls are no-ops so the mask remains frozen through the globe solve.
+    """
+    function initialize_redistribution!(globe)::Bool
+        redist = globe.redistribution
+        redist.boundary_initialized && return true
+        reference = globe.atmos_arr[1]
+        if any(atmos -> (atmos.nlev_l != reference.nlev_l) ||
+                !all(isapprox.(atmos.pl, reference.pl; rtol=1e-10, atol=0.0)), globe.atmos_arr)
+            @warn "Redistribution boundaries require identical pressure grids in all columns"
+            return false
+        end
+
+        if redist.boundary_mode == "optical_depth"
+            tau_profiles = Matrix{Float64}[]
+            toa_fluxes = Vector{Float64}[]
+            try
+                for atmos in globe.atmos_arr
+                    if atmos.rt_scheme == atmosphere.RT_SOCRATES
+                        energy.radtrans!(atmos, true; calc_cf=true) ||
+                            error("SOCRATES LW radiative transfer returned false")
+                        push!(tau_profiles, copy(atmos.tau_band))
+                        push!(toa_fluxes, copy(atmos.band_u_lw[1, :]))
+                    elseif atmos.rt_scheme == atmosphere.RT_GREYGAS
+                        push!(tau_profiles, reshape(grey_lw_optical_depth(atmos), :, 1))
+                        push!(toa_fluxes, [1.0])
+                    else
+                        error("Unsupported radiative-transfer scheme $(atmos.rt_scheme)")
+                    end
+                end
+                redist.tau_eff = effective_optical_depth(tau_profiles, toa_fluxes,
+                                                            redist.area_weights)
+            catch err
+                @error "Could not calculate automatic redistribution boundaries: $err"
+                return false
+            end
+            redist.ptop = _crossing_pressure(reference.pl, redist.tau_eff,
+                                                redist.tau_top, :top)
+            redist.pbottom = _crossing_pressure(reference.pl, redist.tau_eff,
+                                                redist.tau_bottom, :bottom)
+        else
+            redist.tau_eff = fill(NaN, reference.nlev_l)
+        end
+
+        if !_set_active_mask!(redist, reference)
+            return false
+        end
+        redist.boundary_initialized = true
+        _store_boundary_metadata!(globe)
+        if !set_redist!(globe; apply_relaxation=false)
+            redist.boundary_initialized = false
+            return false
+        end
+        return true
+    end
+
+    export Redistribution_t, configure_redistribution, is_dynamic,
+            effective_optical_depth, grey_lw_optical_depth, initialize_redistribution!
 
     # For copying variables between atmospheres
     SHARED_TYPES     = Union{AbstractArray, AbstractVector, Number, AbstractDict, AbstractString}
@@ -416,6 +670,11 @@ module multicol
             globe.atmos_arr[i].redistribution_form = redistribution.form
             globe.atmos_arr[i].redistribution_role = redistribution.column_roles[i]
             globe.atmos_arr[i].redistribution_area_weight = redistribution.area_weights[i]
+            globe.atmos_arr[i].redistribution_boundary_mode = redistribution.boundary_mode
+            globe.atmos_arr[i].redistribution_tau_top = redistribution.tau_top
+            globe.atmos_arr[i].redistribution_tau_bottom = redistribution.tau_bottom
+            globe.atmos_arr[i].redistribution_direction_ok = true
+            fill!(globe.atmos_arr[i].redistribution_tau_eff, NaN)
             fill!(globe.atmos_arr[i].redistribution_power, 0.0)
             fill!(globe.atmos_arr[i].redistribution_q, 0.0)
             fill!(globe.atmos_arr[i].redistribution_mass_flux, 0.0)
@@ -429,8 +688,8 @@ module multicol
 
         # Set the globe as constructed
         globe.is_constructed = true
-        if !set_redist!(globe; apply_relaxation=false)
-            @warn "Could not initialise heat redistribution"
+        if !initialize_redistribution!(globe)
+            @warn "Could not initialise heat-redistribution boundaries and sources"
             globe.is_constructed = false
             return false
         end
@@ -629,10 +888,14 @@ module multicol
     """
     function prescribed_weights(atmos::atmosphere.Atmos_t, sol_type::String,
                                     form::String, pmid::Float64=1.0,
-                                    pwid::Float64=1.0)::Array{Float64,1}
+                                    pwid::Float64=1.0,
+                                    active_mask::AbstractVector{Bool}=trues(atmos.nlev_c)
+                                )::Array{Float64,1}
         if !(sol_type in REDIST_PRESCRIBED) || !(form in ("flux", "q"))
             throw(ArgumentError("Unsupported prescribed redistribution combination: $sol_type/$form"))
         end
+        length(active_mask) == atmos.nlev_c ||
+            throw(DimensionMismatch("Redistribution active mask must match the number of layers"))
 
         weights = zeros(Float64, atmos.nlev_c)
         if sol_type == "constant"
@@ -652,6 +915,7 @@ module multicol
                 @. weights = gaussian * atmos.layer_σ
             end
         end
+        weights .*= active_mask
 
         norm = sum(weights)
         if !isfinite(norm) || (norm <= 0.0)
@@ -707,7 +971,7 @@ module multicol
             pmid = redist.sol_type == "log_pressure_gaussian" ? redist.pmid[i] : 1.0
             pwid = redist.sol_type == "log_pressure_gaussian" ? redist.pwid[i] : 1.0
             weights = prescribed_weights(globe.atmos_arr[i], redist.sol_type,
-                                            redist.form, pmid, pwid)
+                                            redist.form, pmid, pwid, redist.active_mask)
             push!(result, redist.power[i] .* weights)
         end
         return result
@@ -727,6 +991,7 @@ module multicol
         w_day = redist.area_weights[day]
         w_night = redist.area_weights[night]
         for i in 1:atmos_day.nlev_c
+            redist.active_mask[i] || continue
             mass_day = w_day * atmos_day.layer_σ[i]
             mass_night = w_night * atmos_night.layer_σ[i]
             reduced_mass = mass_day * mass_night / (mass_day + mass_night)
@@ -756,7 +1021,10 @@ module multicol
         night = findfirst(==("night"), redist.column_roles)
         h_day = static_energy(globe.atmos_arr[day])
         h_night = static_energy(globe.atmos_arr[night])
-        mass_profile = circulation_mass_profile(length(h_day), redist.mass_flux)
+        active_indices = findall(redist.active_mask)
+        active_profile = circulation_mass_profile(length(active_indices), redist.mass_flux)
+        mass_profile = zeros(Float64, length(h_day))
+        mass_profile[active_indices] .= active_profile
         result = [zeros(Float64, length(h_day)), zeros(Float64, length(h_day))]
         w_day = redist.area_weights[day]
         w_night = redist.area_weights[night]
@@ -794,6 +1062,29 @@ module multicol
     end
     export redistribution_is_conservative
 
+    function _check_direction!(globe::Globe_t)::Bool
+        redist = globe.redistribution
+        totals = [sum(atmos.redistribution_power) for atmos in globe.atmos_arr]
+        scale = max(1.0, maximum(abs.(totals)))
+        tolerance = 1e-10 * scale
+        direction_ok = true
+        for i in eachindex(totals)
+            role = redist.column_roles[i]
+            if ((role == "day") && (totals[i] > tolerance)) ||
+                    ((role == "night") && (totals[i] < -tolerance))
+                direction_ok = false
+            end
+        end
+        redist.direction_ok = direction_ok
+        for atmos in globe.atmos_arr
+            atmos.redistribution_direction_ok = direction_ok
+        end
+        if !direction_ok
+            @warn "Heat redistribution has reversed net direction: day columns should cool and night columns should warm; preserving calculated sources" roles=redist.column_roles integrated_power=totals
+        end
+        return direction_ok
+    end
+
     """
     **Set heat-redistribution layer sources for the globe's columns.**
 
@@ -808,6 +1099,11 @@ module multicol
     """
     function set_redist!(globe::Globe_t; apply_relaxation::Bool=true)::Bool
         redist = globe.redistribution
+        if !redist.boundary_initialized ||
+                (length(redist.active_mask) != globe.atmos_arr[1].nlev_c)
+            @warn "Heat-redistribution boundaries have not been initialised"
+            return false
+        end
         if any(atmos -> any(x -> !isfinite(x) || x <= 0.0, atmos.layer_σ), globe.atmos_arr)
             @warn "Heat redistribution requires positive finite layer masses"
             return false
@@ -838,12 +1134,15 @@ module multicol
             atmos = globe.atmos_arr[i]
             old_power = copy(atmos.redistribution_power)
             @. atmos.redistribution_power = old_power + alpha * (new_power[i] - old_power)
+            atmos.redistribution_power[.!redist.active_mask] .= 0.0
             @. atmos.redistribution_q = atmos.redistribution_power / atmos.layer_σ
+            atmos.redistribution_q[.!redist.active_mask] .= 0.0
             if redist.sol_type == "day_night_circulation"
                 atmos.redistribution_mass_flux .= mass_profile
             else
                 fill!(atmos.redistribution_mass_flux, 0.0)
             end
+            atmos.redistribution_mass_flux[.!redist.active_mask] .= 0.0
             globe.redistribution_change = max(globe.redistribution_change,
                                                 maximum(abs.(atmos.redistribution_power .- old_power)))
             globe.redistribution_scale = max(globe.redistribution_scale,
@@ -854,6 +1153,7 @@ module multicol
             @warn "Heat redistribution violates area-weighted energy conservation"
             return false
         end
+        _check_direction!(globe)
         return true
     end
     export set_redist!

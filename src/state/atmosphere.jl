@@ -371,6 +371,13 @@ module atmosphere
         redistribution_form::String     # Prescribed-profile form: "flux", "q", or "none"
         redistribution_role::String     # Semantic column role, e.g. "day" or "night"
         redistribution_area_weight::Float64 # Fractional area represented by this column
+        redistribution_boundary_mode::String # "optical_depth", "pressure", or "none"
+        redistribution_ptop_pa::Float64 # Top pressure of active redistribution window [Pa]
+        redistribution_pbottom_pa::Float64 # Bottom pressure of active redistribution window [Pa]
+        redistribution_tau_top::Float64 # Effective LW optical-depth threshold at window top
+        redistribution_tau_bottom::Float64 # Effective LW optical-depth threshold at window bottom
+        redistribution_direction_ok::Bool # Whether day columns cool and night columns warm in net
+        redistribution_tau_eff::Array{Float64,1} # Shared effective LW optical depth at cell edges
         redistribution_power::Array{Float64,1} # Integrated power deposited in each layer [W m-2]
         redistribution_q::Array{Float64,1}     # Specific heating power in each layer [W kg-1]
         redistribution_mass_flux::Array{Float64,1} # Signed day-to-night mass flux [kg m-2 s-1]
@@ -1385,6 +1392,12 @@ module atmosphere
         atmos.redistribution_form = "none"
         atmos.redistribution_role = "none"
         atmos.redistribution_area_weight = 1.0
+        atmos.redistribution_boundary_mode = "none"
+        atmos.redistribution_ptop_pa = NaN
+        atmos.redistribution_pbottom_pa = NaN
+        atmos.redistribution_tau_top = NaN
+        atmos.redistribution_tau_bottom = NaN
+        atmos.redistribution_direction_ok = true
 
         # Record that the parameters are set
         atmos.is_param = true
@@ -2368,6 +2381,7 @@ module atmosphere
         atmos.flux_tot =          zeros(Float64, atmos.nlev_l)
         atmos.flux_dif =          zeros(Float64, atmos.nlev_c)
         atmos.flux_deep =         zeros(Float64, atmos.nlev_l)  # Deep atmospheric heating flux
+        atmos.redistribution_tau_eff = fill(NaN, atmos.nlev_l)
         atmos.redistribution_power = zeros(Float64, atmos.nlev_c)
         atmos.redistribution_q = zeros(Float64, atmos.nlev_c)
         atmos.redistribution_mass_flux = zeros(Float64, atmos.nlev_c)

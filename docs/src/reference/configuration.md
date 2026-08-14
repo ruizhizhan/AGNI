@@ -40,7 +40,7 @@ examples.
 | `lons` | Longitude represented by each column [degrees]. |
 | `lats` | Latitude represented by each column [degrees]. |
 | `area_weights` | Fractional global area of each column; positive values summing to one. Optional (equal weights) for prescribed modes and required for dynamic modes. |
-| `column_roles` | Role of each column. Dynamic modes require exactly one `day` and one `night`. |
+| `column_roles` | Required role of each column: `day`, `night`, or `terminator`. Prescribed modes require at least one day and one night; dynamic modes require exactly one of each. |
 | `redistribution_sol_type` | `constant`, `log_pressure_gaussian`, `static_energy_wind`, or `day_night_circulation`. |
 | `redistribution_form` | For prescribed modes, either pressure/log-pressure `flux` deposition or mass-weighted specific power `q`. |
 | `redistribution_power` | Prescribed column-integrated layer source [W m$^{-2}$]. Must obey the area-weighted global conservation constraint. |
@@ -50,6 +50,8 @@ examples.
 | `redistribution_length_scale` | Exchange length [m], default $\pi R_p$. |
 | `redistribution_mass_flux` | Day--night overturning mass-flux amplitude per global area [kg m$^{-2}$ s$^{-1}$]. |
 | `redistribution_relaxation` | Dynamic Picard under-relaxation factor in $(0,1]$, default 0.5. |
+| `redistribution_ptop`, `redistribution_pbottom` | Optional explicit active-window pressures [bar]. They must be supplied together and override automatic optical-depth boundaries. |
+| `redistribution_tau_top`, `redistribution_tau_bottom` | Effective broadband thermal optical-depth thresholds for automatic boundaries; defaults 0.01 and 10.0. |
 
 
 ## `[files]`

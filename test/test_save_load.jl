@@ -145,6 +145,13 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
         atmos.redistribution_form = "q"
         atmos.redistribution_role = "day"
         atmos.redistribution_area_weight = 0.4
+        atmos.redistribution_boundary_mode = "optical_depth"
+        atmos.redistribution_ptop_pa = 10.0
+        atmos.redistribution_pbottom_pa = 1e5
+        atmos.redistribution_tau_top = 0.01
+        atmos.redistribution_tau_bottom = 10.0
+        atmos.redistribution_direction_ok = false
+        atmos.redistribution_tau_eff .= range(0.0, 12.0, length=atmos.nlev_l)
         atmos.redistribution_power .= range(-2.0, 3.0, length=atmos.nlev_c)
         @. atmos.redistribution_q = atmos.redistribution_power / atmos.layer_σ
         atmos.redistribution_mass_flux .= range(1e-4, -1e-4, length=atmos.nlev_c)
@@ -168,6 +175,12 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test ds.attrib["redistribution_sol_type"] == "constant"
             @test ds.attrib["redistribution_form"] == "q"
             @test isapprox(ds.attrib["redistribution_area_weight"], 0.4; rtol=0.0, atol=1e-12)
+            @test ds.attrib["redistribution_boundary_mode"] == "optical_depth"
+            @test isapprox(ds.attrib["redistribution_ptop_pa"], 10.0; rtol=0.0, atol=1e-14)
+            @test isapprox(ds.attrib["redistribution_pbottom_pa"], 1e5; rtol=0.0, atol=1e-10)
+            @test isapprox(ds.attrib["redistribution_tau_top"], 0.01; rtol=0.0, atol=1e-15)
+            @test isapprox(ds.attrib["redistribution_tau_bottom"], 10.0; rtol=0.0, atol=1e-14)
+            @test ds.attrib["redistribution_direction_ok"] == "false"
 
             # Check dimensions
             @test haskey(ds.dim, "nlev_c")
@@ -196,6 +209,8 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test haskey(ds, "redist_power")
             @test haskey(ds, "redist_q")
             @test haskey(ds, "redist_mass_flux")
+            @test haskey(ds, "redist_tau_eff")
+            @test ds["redist_tau_eff"].attrib["units"] == "1"
 
             # Validate data values match atmosphere
             @test ds["tmp_surf"][] ≈ atmos.tmp_surf
@@ -211,6 +226,8 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test all(isapprox.(ds["redist_q"][:], atmos.redistribution_q;
                                 rtol=0.0, atol=1e-12))
             @test all(isapprox.(ds["redist_mass_flux"][:], atmos.redistribution_mass_flux;
+                                rtol=0.0, atol=1e-12))
+            @test all(isapprox.(ds["redist_tau_eff"][:], atmos.redistribution_tau_eff;
                                 rtol=0.0, atol=1e-12))
 
             # Validate optical depth arrays
@@ -253,6 +270,12 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
         @test atmos2.rp ≈ atmos.rp
         @test atmos2.grav_surf ≈ atmos.grav_surf
         @test atmos2.instellation ≈ atmos.instellation
+        @test atmos2.redistribution_boundary_mode == atmos.redistribution_boundary_mode
+        @test isapprox(atmos2.redistribution_ptop_pa, atmos.redistribution_ptop_pa;
+                        rtol=0.0, atol=1e-14)
+        @test isapprox(atmos2.redistribution_pbottom_pa, atmos.redistribution_pbottom_pa;
+                        rtol=0.0, atol=1e-10)
+        @test atmos2.redistribution_direction_ok == atmos.redistribution_direction_ok
 
         # Check array values
         @test all(atmos2.p .≈ atmos.p)
@@ -270,6 +293,14 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
         @test all(atmos2.flux_d .≈ atmos.flux_d)
         @test all(atmos2.flux_n .≈ atmos.flux_n)
         @test all(atmos2.flux_cdry .≈ atmos.flux_cdry)
+        @test all(isapprox.(atmos2.redistribution_power, atmos.redistribution_power;
+                            rtol=0.0, atol=1e-12))
+        @test all(isapprox.(atmos2.redistribution_q, atmos.redistribution_q;
+                            rtol=0.0, atol=1e-12))
+        @test all(isapprox.(atmos2.redistribution_mass_flux,
+                            atmos.redistribution_mass_flux; rtol=0.0, atol=1e-12))
+        @test all(isapprox.(atmos2.redistribution_tau_eff, atmos.redistribution_tau_eff;
+                            rtol=0.0, atol=1e-12))
 
         AGNI.atmosphere.deallocate!(atmos2)
     end

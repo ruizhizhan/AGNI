@@ -15,9 +15,9 @@ module load
     **Load atmosphere data from a NetCDF file.**
 
     This must be called after setup! and allocate! have been called on this atmos struct.
-    Does not overwrite energy fluxes within the atmospherem, or other wavelength-dependent
-    properties. Only composition, temperatures, layer properties, and boundary conditions
-    are updated by this function.
+    Loads saved bulk vertical fluxes but not wavelength-dependent properties.
+    Composition, temperatures, layer properties, boundary conditions, and optional
+    horizontal-redistribution diagnostics are also updated by this function.
 
     Arguments:
     - `atmos::Atmos_t`      the atmosphere struct instance to be used.
@@ -70,6 +70,25 @@ module load
             atmos.skin_d =          ds["cond_skin_d"][]     # Conductive skin thickness
             atmos.skin_k =          ds["cond_skin_k"][]     # Conductive skin thermal conductivity
 
+            # Optional multicolumn redistribution metadata. Conditional reads keep
+            # files written by older AGNI versions loadable.
+            if haskey(ds.attrib, "redistribution_sol_type")
+                atmos.redistribution_sol_type = ds.attrib["redistribution_sol_type"]
+                atmos.redistribution_form = ds.attrib["redistribution_form"]
+                atmos.redistribution_role = ds.attrib["redistribution_role"]
+                atmos.redistribution_area_weight = ds.attrib["redistribution_area_weight"]
+            end
+            if haskey(ds.attrib, "redistribution_boundary_mode")
+                atmos.redistribution_boundary_mode = ds.attrib["redistribution_boundary_mode"]
+                atmos.redistribution_ptop_pa = ds.attrib["redistribution_ptop_pa"]
+                atmos.redistribution_pbottom_pa = ds.attrib["redistribution_pbottom_pa"]
+                atmos.redistribution_tau_top = ds.attrib["redistribution_tau_top"]
+                atmos.redistribution_tau_bottom = ds.attrib["redistribution_tau_bottom"]
+                direction_attr = ds.attrib["redistribution_direction_ok"]
+                atmos.redistribution_direction_ok = direction_attr isa AbstractString ?
+                    lowercase(direction_attr) == "true" : Bool(direction_attr)
+            end
+
             # ----------------------
             # Load vector quantities
             atmos.p =           ds["p"][:]
@@ -81,6 +100,14 @@ module load
             atmos.flux_d =      ds["fl_D"][:]
             atmos.flux_cdry =   ds["fl_cnvct"][:]
             atmos.cloud_arr_l = ds["cloud_mmr"][:]
+            if haskey(ds, "redist_power")
+                atmos.redistribution_power .= ds["redist_power"][:]
+                atmos.redistribution_q .= ds["redist_q"][:]
+                atmos.redistribution_mass_flux .= ds["redist_mass_flux"][:]
+            end
+            if haskey(ds, "redist_tau_eff")
+                atmos.redistribution_tau_eff .= ds["redist_tau_eff"][:]
+            end
             atmos.p_toa =       atmos.pl[1]
             atmos.p_boa =       atmos.pl[end]
 

@@ -113,6 +113,12 @@ module save
             ds.attrib["redistribution_form"] = atmos.redistribution_form
             ds.attrib["redistribution_role"] = atmos.redistribution_role
             ds.attrib["redistribution_area_weight"] = atmos.redistribution_area_weight
+            ds.attrib["redistribution_boundary_mode"] = atmos.redistribution_boundary_mode
+            ds.attrib["redistribution_ptop_pa"] = atmos.redistribution_ptop_pa
+            ds.attrib["redistribution_pbottom_pa"] = atmos.redistribution_pbottom_pa
+            ds.attrib["redistribution_tau_top"] = atmos.redistribution_tau_top
+            ds.attrib["redistribution_tau_bottom"] = atmos.redistribution_tau_bottom
+            ds.attrib["redistribution_direction_ok"] = string(atmos.redistribution_direction_ok)
 
             plat::String = "Generic"
             if Sys.isapple()
@@ -311,6 +317,7 @@ module save
             var_redp =      defVar(ds, "redist_power", Float64, ("nlev_c",)       ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Horizontal heat redistribution deposited in each layer, positive heating"))
             var_redq =      defVar(ds, "redist_q", Float64, ("nlev_c",)           ;  nc_comp..., attrib = OrderedDict("units" => "W kg-1", "long_name" => "Specific horizontal heat redistribution power, positive heating"))
             var_redm =      defVar(ds, "redist_mass_flux", Float64, ("nlev_c",)   ;  nc_comp..., attrib = OrderedDict("units" => "kg m-2 s-1", "long_name" => "Signed day-to-night circulation mass flux per global area"))
+            var_redtau =    defVar(ds, "redist_tau_eff", Float64, ("nlev_l",)     ;  nc_comp..., attrib = OrderedDict("units" => "1", "long_name" => "Frozen area-weighted effective broadband LW optical depth shared by all columns"))
             var_hr =        defVar(ds, "hrate",     Float64, ("nlev_c",)         ;  nc_comp..., attrib = OrderedDict("units" => "K day-1", "long_name" => "Heating rate"))
             var_kzz =       defVar(ds, "Kzz",       Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "m2 s-1", "long_name" => "Vertical eddy diffusion coefficient from MLT scheme"))
             var_bmin =      defVar(ds, "bandmin",   Float64, ("nbands",)         ;  nc_comp..., attrib = OrderedDict("units" => "m", "long_name" => "Minimum wavelength of the spectral band"))
@@ -414,6 +421,7 @@ module save
             var_redp[:] =   atmos.redistribution_power
             var_redq[:] =   atmos.redistribution_q
             var_redm[:] =   atmos.redistribution_mass_flux
+            var_redtau[:] = atmos.redistribution_tau_eff
 
             # SOCRATES spectral fluxes
             var_bmin[:] =   atmos.bands_min
