@@ -637,40 +637,31 @@ module AGNI
         globe::Union{multicol.Globe_t,Nothing} = nothing
         is_multicol = haskey(cfg["planet"],"globe")
         if is_multicol
-
-            # do not allow with single-column deep heating mode
-            if atmos.deepheat_power_mode != "off"
-                @error "Config: multi-column simulation incompatible with single-column deep heating mode"
-                return false
-            end
-            incl_deep = true # need these fluxes to be calculated
-
             @info "Performing multi-column simulation"
             globe = multicol.Globe_t()
+            globe_cfg = cfg["planet"]["globe"]
 
             # check that required keys are present
-            if !haskey(cfg["planet"]["globe"], "lons") || !haskey(cfg["planet"]["globe"], "lats")
+            if !haskey(globe_cfg, "lons") || !haskey(globe_cfg, "lats")
                 @error "Config: must provide `globe.lons` and `globe.lats` for multicolumn simulation"
                 return false
             end
+            if !(globe_cfg["lons"] isa AbstractVector) || !(globe_cfg["lats"] isa AbstractVector)
+                @error "Config: globe.lons and globe.lats must be arrays"
+                return false
+            end
+            lons = Float64.(globe_cfg["lons"])
+            lats = Float64.(globe_cfg["lats"])
+            redist = multicol.configure_redistribution(globe_cfg, length(lons), atmos.rp)
+            isnothing(redist) && return false
 
             # construct globe object
             @debug "Setup globe"
             if !multicol.construct!(globe, atmos,
-                                cfg["planet"]["globe"]["lons"],
-                                cfg["planet"]["globe"]["lats"],
-                                # TODO: arrays below should be calcualted in the multicol module, not provided by the user
-                                cfg["planet"]["globe"]["redist_flux"],
-                                cfg["planet"]["globe"]["redist_Pmid"] .* 1e5,
-                                cfg["planet"]["globe"]["redist_Pwid"]
-                                )
+                                lons, lats, redist)
                 @error "Could not construct globe object"
                 return false
             end
-
-            # configure globe redist
-            @debug "Set heat redist for globe"
-            multicol.set_redist!(globe)
         end
 
 

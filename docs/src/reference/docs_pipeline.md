@@ -15,6 +15,14 @@ using [Documenter.jl](https://documenter.juliadocs.org/), with two plugins:
   `PageNode` construct used to build the nested sidebar (How-to guides / Tutorials /
   Explanation / Reference), following the [Diátaxis](https://diataxis.fr/) framework.
 
+`docs/Project.toml` declares Documenter, both plugins, and DocumenterTools explicitly,
+so a fresh documentation environment can be instantiated without relying on packages
+that happen to exist in a developer's global environment.
+
+The Explanation sidebar includes the multicolumn heat-redistribution contract alongside
+the other model-physics pages. When that page is renamed or moved, its entry in
+`docs/make.jl` must be updated at the same time.
+
 Before `makedocs` runs, `make.jl` compiles the custom theme from SCSS to CSS using
 `DocumenterTools.Themes.compile`. The file `docs/src/assets/style.scss` (palette, fonts, sidebar styling) is concatenated with `docs/src/assets/lightdefs.scss` (Documenter theme variable overrides) into `light.scss`. Then, `light.scss` is copied to `dark.scss`. AGNI currently uses one visual theme for both light and dark mode, rather than a separate dark palette.
 
@@ -32,4 +40,3 @@ requests get a preview build.
 ## Keeping this page in sync
 
 Anyone changing `docs/make.jl` (page structure, plugins, `deploydocs` config) should update this page in the same change. Changes to the palette, fonts, logo, or badge conventions belong in [Visual language](@ref "Visual language") instead.
-

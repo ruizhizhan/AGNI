@@ -8,6 +8,10 @@ In addition to the energy transport terms, some heat production/loss may occur w
 ```
 where $F_{\text{total}}$ is the total integrated heating rate, $P_0$ is the centre pressure of the Gaussian profile, $\sigma$ is the width in log-pressure space, and $P$ is pressure. This is a representation of energy sources/sinks from otherwise unmodelled physics []. The 'deep heating' functionality was first introduced to AGNI by [Cheng An Hsieh](https://didymos65803.github.io/).
 
+Deep heating is independent of horizontal coupling between atmospheric columns. For
+the latter, including prescribed specific-power profiles and two-column dynamic
+closures, see [Multicolumn heat redistribution](@ref).
+
 ## Bibliography for this page
 
 ```@bibliography

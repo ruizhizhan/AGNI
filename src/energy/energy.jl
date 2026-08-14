@@ -1165,8 +1165,8 @@ module energy
     """
     **Calculate heating rates at cell-centres from the total flux.**
 
-    Requires the total flux to have already been set (atmos.flux_dif). Heating
-    rates are calculated in units of kelvin per day.
+    Requires the total vertical flux and redistribution layer source to have been
+    set. Heating rates are calculated in units of kelvin per day.
 
     Arguments:
     - `atmos::Atmos_t`                  the atmosphere struct instance to be used.
@@ -1175,13 +1175,14 @@ module energy
     - `Bool`                            whether the calculation succeeded
     """
     function calc_hrates!(atmos::atmosphere.Atmos_t)::Bool
-        # Ensure flux difference has been calculated
+        # Ensure the physical vertical-flux difference has been calculated.
         atmos.flux_dif[1:end] .= atmos.flux_tot[2:end] .- atmos.flux_tot[1:end-1]
 
-        # Evaluate heating rate
+        # Evaluate the total heating rate. Horizontal redistribution is a layer source,
+        # not a vertical boundary flux, so it is deliberately absent from flux_tot.
         for i in 1:atmos.nlev_c
-            atmos.heating_rate[i] = (atmos.a[i] / atmos.layer_cp[i]) *
-                                        atmos.flux_dif[i] / (atmos.pl[i+1] - atmos.pl[i])
+            atmos.heating_rate[i] = (atmos.flux_dif[i] + atmos.redistribution_power[i]) /
+                                        (atmos.layer_σ[i] * atmos.layer_cp[i])
         end
 
         atmos.heating_rate *= 86400.0 # K/day

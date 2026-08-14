@@ -87,6 +87,24 @@ const lookup_liquid_rho = AGNI.density._lookup_liquid_rho
         @test test_pass
     end
 
+    # Temperature-dependent sensible enthalpy must integrate the full Cp(T) path,
+    # reduce to zero at the reference state, and reject unphysical temperatures.
+    @testset "sensible_enthalpy_integrates_piecewise_linear_cp" begin
+        target_t = 1800.0
+        delta_t = 1e-2
+        enthalpy = species.get_sensible_enthalpy(ideal_H2O, target_t)
+        derivative = (species.get_sensible_enthalpy(ideal_H2O, target_t + delta_t) -
+                        species.get_sensible_enthalpy(ideal_H2O, target_t - delta_t)) /
+                        (2.0 * delta_t)
+        @test enthalpy > 0.0
+        @test isapprox(derivative, species.get_Cp(ideal_H2O, target_t); rtol=1e-6)
+        @test !isapprox(enthalpy, species.get_Cp(ideal_H2O, target_t) * target_t;
+                        rtol=1e-3, atol=0.0)
+        @test isapprox(species.get_sensible_enthalpy(ideal_H2O, 0.0), 0.0;
+                        rtol=0.0, atol=1e-15)
+        @test_throws DomainError species.get_sensible_enthalpy(ideal_H2O, -1.0)
+    end
+
     # -------------
     # Test ideal gas equation of state
     # -------------

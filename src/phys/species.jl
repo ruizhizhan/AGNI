@@ -513,6 +513,47 @@ module species
     export get_Cp
 
     """
+    **Integrate gas sensible enthalpy from zero kelvin to a target temperature.**
+
+    The integral is exact for AGNI's piecewise-linear heat-capacity interpolation,
+    including its flat extrapolation beyond the tabulated temperature range. When
+    temperature-dependent properties are disabled, this reduces to ``C_p T``.
+
+    Arguments:
+    - `gas::Gas_t`              gas data to use
+    - `t::Float64`              target temperature [K]
+
+    Returns:
+    - `h::Float64`              sensible enthalpy relative to 0 K [J kg-1]
+    """
+    function get_sensible_enthalpy(gas::Gas_t, t::Float64)::Float64
+        if !isfinite(t) || (t < 0.0)
+            throw(DomainError(t, "Temperature for sensible enthalpy must be finite and non-negative"))
+        end
+        if (t == 0.0) || gas.stub || !gas.tmp_dep
+            return get_Cp(gas, t) * t
+        end
+
+        # Include every interpolation knot inside the integration interval. Trapezoidal
+        # integration is then exact because cap_I is piecewise linear and extrapolates flat.
+        knots = Float64[0.0]
+        append!(knots, filter(x -> 0.0 < x < t, gas.cap_T))
+        push!(knots, t)
+        sort!(unique!(knots))
+
+        h::Float64 = 0.0
+        for i in 1:length(knots)-1
+            t_lo = knots[i]
+            t_hi = knots[i+1]
+            cp_lo = get_Cp(gas, max(t_lo, 0.5))
+            cp_hi = get_Cp(gas, max(t_hi, 0.5))
+            h += 0.5 * (cp_lo + cp_hi) * (t_hi - t_lo)
+        end
+        return h
+    end
+    export get_sensible_enthalpy
+
+    """
     **Get gas thermal conductivity at a given temperature.**
 
     This assumes that the gas is within the ideal regime. An accurate accounting of

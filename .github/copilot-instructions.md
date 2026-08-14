@@ -6,6 +6,12 @@
 
 ## High-Level Instructions
 
+Before running, diagnosing, editing, or reviewing any two-column or multicolumn
+heat-redistribution case, read
+`docs/src/explanation/heat_redistribution.md` completely. Treat that page from
+the target checkout as the mathematical, sign-convention, configuration, and
+diagnostic contract for the redistribution schemes.
+
 ### Rule files you MUST read on every session
 
 AGNI keeps its AI Agent rule files under `.github/copilot-instructions.md`, which is this file.
@@ -216,4 +222,3 @@ NEVER use `==` for floats. Use functions which check for equality within a toler
 - Mole fractions must sum to 1.0. Flag any composition-returning function that doesn't enforce or verify normalization.
 - Radiative fluxes must be positive in magnitude. Flag any path where fluxes could flip sign or become NaN.
 - Assert that the model's T(p) profiles are physically plausible (e.g. no negative temperatures, no super-adiabatic gradients without convection).
-

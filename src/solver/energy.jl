@@ -293,11 +293,11 @@ module solve_energy
             # Calculate residuals subject to the solution type
             if (sol_type == 1)
                 # Zero loss with constant tmp_surf
-                @. resid = atmos.flux_dif
+                @. resid = atmos.flux_dif + atmos.redistribution_power
 
             elseif (sol_type == 2)
                 # Zero loss
-                resid[1:end-1] .= atmos.flux_dif[1:end]
+                @. resid[1:end-1] = atmos.flux_dif + atmos.redistribution_power
                 # Conductive boundary layer
                 resid[end] = atmos.flux_tot[end] - energy.skin_flux(atmos)
 
@@ -305,15 +305,15 @@ module solve_energy
 
                 # Energy balance for each layer:
                 # At equilibrium, heating deposited in a layer equals net flux divergence.
-                # flux_dif = flux_tot[i+1] - flux_tot[i] (positive = cooling)
-                resid[1:end-1] .= atmos.flux_dif[1:end]
+                # flux_dif = flux_tot[i+1] - flux_tot[i] (positive = heating)
+                @. resid[1:end-1] = atmos.flux_dif + atmos.redistribution_power
 
                 # TOA boundary: total upward flux = internal + deep heating from below
                 # flux_deep[end] is the total heating flux entering from below the domain
                 resid[end] = atmos.flux_tot[end] - atmos.flux_int
             elseif (sol_type == 4)
                 # Same energy balance as sol_type=3
-                resid[1:end-1] .= atmos.flux_dif[1:end]
+                @. resid[1:end-1] = atmos.flux_dif + atmos.redistribution_power
                 # OLR is equal to target_olr
                 resid[end] = atmos.target_olr - atmos.flux_u_lw[1]
 
@@ -968,7 +968,12 @@ module solve_energy
         end
         @info @sprintf("    total flux at TOA  = %+.2e W m-2     ", atmos.flux_tot[1])
         @info @sprintf("    total flux at BOA  = %+.2e W m-2     ", atmos.flux_tot[end])
-        @info @sprintf("    global flux loss   = %+.2e W m-2  (%+.2e %%) ", loss, loss_pct)
+        if atmos.redistribution_sol_type == "none"
+            @info @sprintf("    global flux loss   = %+.2e W m-2  (%+.2e %%) ", loss, loss_pct)
+        else
+            @info @sprintf("    vertical flux range= %+.2e W m-2  (%+.2e %%) ", loss, loss_pct)
+            @info @sprintf("    redistribution sum= %+.2e W m-2     ", sum(atmos.redistribution_power))
+        end
         @info @sprintf("    final conv.value   = %+.2e W m-2     ", conv_val)
         @info @sprintf("    surf temperature   = %-9.3f K        ", atmos.tmp_surf)
         if rainout || oceans

@@ -1,6 +1,12 @@
 [deps]
 AGNI = "ede838c1-9ec3-4ebe-8ae8-da4091b3f21c"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+DocumenterCitations = "daee34ce-89f3-4625-b898-19384cb65244"
+DocumenterPages = "3b6f6c89-491e-49ab-a70c-af796c43d097"
+DocumenterTools = "35a29f4d-8980-5a13-9543-d66fff28ecb8"
 
 [compat]
 Documenter = "1.4"
+DocumenterCitations = "1"
+DocumenterPages = "0.1"
+DocumenterTools = "0.1"

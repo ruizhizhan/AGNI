@@ -366,6 +366,15 @@ module atmosphere
         deepheat_flux_abs::Float64      # Total heating flux [W m-2], used when `power_mode="abs"`.
         flux_deep::Array{Float64,1}     # Deep heating flux at cell edges [W m-2] # should add at lw flux level
 
+        # Horizontal heat redistribution (positive values heat this column)
+        redistribution_sol_type::String # Redistribution solution type, or "none"
+        redistribution_form::String     # Prescribed-profile form: "flux", "q", or "none"
+        redistribution_role::String     # Semantic column role, e.g. "day" or "night"
+        redistribution_area_weight::Float64 # Fractional area represented by this column
+        redistribution_power::Array{Float64,1} # Integrated power deposited in each layer [W m-2]
+        redistribution_q::Array{Float64,1}     # Specific heating power in each layer [W kg-1]
+        redistribution_mass_flux::Array{Float64,1} # Signed day-to-night mass flux [kg m-2 s-1]
+
         # Total energy flux
         flux_dif::Array{Float64,1}      # Flux lost at each level [W m-2] (positive is heating up)
         flux_tot::Array{Float64,1}      # Total upward-directed flux at cell edges [W m-2]
@@ -1371,6 +1380,12 @@ module atmosphere
         atmos.deepheat_flux_rel     = 0.0
         atmos.deepheat_flux_abs     = 0.0
 
+        # Horizontal heat redistribution is configured only for multicolumn runs.
+        atmos.redistribution_sol_type = "none"
+        atmos.redistribution_form = "none"
+        atmos.redistribution_role = "none"
+        atmos.redistribution_area_weight = 1.0
+
         # Record that the parameters are set
         atmos.is_param = true
         atmos.is_solved = false
@@ -2353,6 +2368,9 @@ module atmosphere
         atmos.flux_tot =          zeros(Float64, atmos.nlev_l)
         atmos.flux_dif =          zeros(Float64, atmos.nlev_c)
         atmos.flux_deep =         zeros(Float64, atmos.nlev_l)  # Deep atmospheric heating flux
+        atmos.redistribution_power = zeros(Float64, atmos.nlev_c)
+        atmos.redistribution_q = zeros(Float64, atmos.nlev_c)
+        atmos.redistribution_mass_flux = zeros(Float64, atmos.nlev_c)
         atmos.heating_rate =      zeros(Float64, atmos.nlev_c)
         atmos.timescale_conv =    zeros(Float64, atmos.nlev_c)
         atmos.timescale_rad =     zeros(Float64, atmos.nlev_c)

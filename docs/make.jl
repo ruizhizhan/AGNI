@@ -91,6 +91,7 @@ makedocs(
             "Thermodynamics" => "explanation/model_thermodynamics.md",
             "Sensible heating" => "explanation/model_sensible.md",
             "Advective terms" => "explanation/model_advection.md",
+            "Multicolumn heat redistribution" => "explanation/heat_redistribution.md",
             "Testing suite" => "explanation/testing.md",
             "Licensing" => "explanation/licensing.md",
             "Bibliography"       => "explanation/references.md",
@@ -118,4 +119,3 @@ deploydocs(
     repo = "github.com/nichollsh/AGNI.git",
     push_preview=true
 )
-

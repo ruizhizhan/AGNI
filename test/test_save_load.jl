@@ -139,6 +139,16 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             atmos.tau_r[ba] = atmos.rl[2] * (1.0 + 0.01 * ba)
         end
 
+        # Seed redistribution diagnostics with non-flat values so that variable names,
+        # units, metadata, and the layer-vs-edge layout are all discriminated.
+        atmos.redistribution_sol_type = "constant"
+        atmos.redistribution_form = "q"
+        atmos.redistribution_role = "day"
+        atmos.redistribution_area_weight = 0.4
+        atmos.redistribution_power .= range(-2.0, 3.0, length=atmos.nlev_c)
+        @. atmos.redistribution_q = atmos.redistribution_power / atmos.layer_σ
+        atmos.redistribution_mass_flux .= range(1e-4, -1e-4, length=atmos.nlev_c)
+
         # Write NetCDF
         result = AGNI.save.write_ncdf(atmos, nc_file)
 
@@ -155,6 +165,9 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test haskey(ds.attrib, "date")
             @test haskey(ds.attrib, "AGNI_version")
             @test haskey(ds.attrib, "SOCRATES_version")
+            @test ds.attrib["redistribution_sol_type"] == "constant"
+            @test ds.attrib["redistribution_form"] == "q"
+            @test isapprox(ds.attrib["redistribution_area_weight"], 0.4; rtol=0.0, atol=1e-12)
 
             # Check dimensions
             @test haskey(ds.dim, "nlev_c")
@@ -180,6 +193,9 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test haskey(ds, "optdepth")
             @test haskey(ds, "optdepth_p")
             @test haskey(ds, "optdepth_r")
+            @test haskey(ds, "redist_power")
+            @test haskey(ds, "redist_q")
+            @test haskey(ds, "redist_mass_flux")
 
             # Validate data values match atmosphere
             @test ds["tmp_surf"][] ≈ atmos.tmp_surf
@@ -190,6 +206,12 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test length(ds["p"][:]) == atmos.nlev_c
             @test length(ds["pl"][:]) == atmos.nlev_l
             @test length(ds["tmp"][:]) == atmos.nlev_c
+            @test all(isapprox.(ds["redist_power"][:], atmos.redistribution_power;
+                                rtol=0.0, atol=1e-12))
+            @test all(isapprox.(ds["redist_q"][:], atmos.redistribution_q;
+                                rtol=0.0, atol=1e-12))
+            @test all(isapprox.(ds["redist_mass_flux"][:], atmos.redistribution_mass_flux;
+                                rtol=0.0, atol=1e-12))
 
             # Validate optical depth arrays
             optdepth = ds["optdepth"][:, :]

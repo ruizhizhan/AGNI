@@ -109,6 +109,10 @@ module save
             ds.attrib["SOCRATES_version"]   = atmos.SOCRATES_VERSION
             ds.attrib["SOCRATES_precision"] = atmos.SOCRATES_PRECISION
             ds.attrib["name"]               = atmos.name
+            ds.attrib["redistribution_sol_type"] = atmos.redistribution_sol_type
+            ds.attrib["redistribution_form"] = atmos.redistribution_form
+            ds.attrib["redistribution_role"] = atmos.redistribution_role
+            ds.attrib["redistribution_area_weight"] = atmos.redistribution_area_weight
 
             plat::String = "Generic"
             if Sys.isapple()
@@ -301,9 +305,12 @@ module save
             var_fcd =       defVar(ds, "fl_cnvct",  Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Dry convective flux, positive upwards"))
             var_fcc =       defVar(ds, "fl_cndct",  Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Thermal conductive flux, positive upwards"))
             var_fla =       defVar(ds, "fl_latent", Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Latent heat flux, positive upwards"))
-            var_ft =        defVar(ds, "fl_tot",    Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Total energy flux from all calculated sources, positive upwards"))
+            var_ft =        defVar(ds, "fl_tot",    Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Total resolved vertical energy flux, excluding horizontal redistribution, positive upwards"))
             var_fdp =       defVar(ds, "fl_deep",   Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Injected atmospheric flux, e.g. to represent advection, positive upwards"))
-            var_fdiff =     defVar(ds, "fl_dif",    Float64, ("nlev_c",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2"))
+            var_fdiff =     defVar(ds, "fl_dif",    Float64, ("nlev_c",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Vertical flux convergence in each layer, excluding horizontal redistribution"))
+            var_redp =      defVar(ds, "redist_power", Float64, ("nlev_c",)       ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Horizontal heat redistribution deposited in each layer, positive heating"))
+            var_redq =      defVar(ds, "redist_q", Float64, ("nlev_c",)           ;  nc_comp..., attrib = OrderedDict("units" => "W kg-1", "long_name" => "Specific horizontal heat redistribution power, positive heating"))
+            var_redm =      defVar(ds, "redist_mass_flux", Float64, ("nlev_c",)   ;  nc_comp..., attrib = OrderedDict("units" => "kg m-2 s-1", "long_name" => "Signed day-to-night circulation mass flux per global area"))
             var_hr =        defVar(ds, "hrate",     Float64, ("nlev_c",)         ;  nc_comp..., attrib = OrderedDict("units" => "K day-1", "long_name" => "Heating rate"))
             var_kzz =       defVar(ds, "Kzz",       Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "m2 s-1", "long_name" => "Vertical eddy diffusion coefficient from MLT scheme"))
             var_bmin =      defVar(ds, "bandmin",   Float64, ("nbands",)         ;  nc_comp..., attrib = OrderedDict("units" => "m", "long_name" => "Minimum wavelength of the spectral band"))
@@ -404,6 +411,9 @@ module save
             var_ft[:] =     atmos.flux_tot
             var_hr[:] =     atmos.heating_rate
             var_fdiff[:] =  atmos.flux_dif
+            var_redp[:] =   atmos.redistribution_power
+            var_redq[:] =   atmos.redistribution_q
+            var_redm[:] =   atmos.redistribution_mass_flux
 
             # SOCRATES spectral fluxes
             var_bmin[:] =   atmos.bands_min

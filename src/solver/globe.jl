@@ -7,7 +7,6 @@ module solve_globe
 
     using Printf
     using LoggingExtras
-    using Statistics: median
 
     import ..atmosphere
     import ..multicol
@@ -50,12 +49,6 @@ module solve_globe
                 @info "Updated columns' surface boundary conditions"
             end
 
-            # Update heating profiles, after first iteration
-            if iter>1
-                succ &= multicol.set_redist!(globe)
-                @info "Updated columns' heat redistribution profiles"
-            end
-
             # Solve each column independently
             #    This function runs `solve_energy!` on each column independently
             succ &= multicol.call_for_globe!(globe, solve_energy!; kwargs...)
@@ -63,25 +56,20 @@ module solve_globe
             # Check if any of the solvers failed
             succ || @warn "Global solver partially failed during iteration $iter"
 
-            # Check that globe converged on state where all columns get same flux_tot.
-            #   For sol_type=1, system closed by updating heat_redist
-            #   For sol_type=2, system closed by updating surface BC and heat_redist
-            #   For sol_type=3, system closed by updating heat_redist
-            @info "Checking globe for convergence"
-            conv = succ
-
-            #   Determine a reasonable target value
-            conv_val = median([atmos.flux_tot[1] for atmos in globe.atmos_arr])
-            @info @sprintf("    Convergence target = %+.2e W m-2", conv_val)
-
-            #    Check all columns
-            for (iatmos,atmos) in enumerate(globe.atmos_arr)
-                resid_val = atmos.flux_tot[1]-conv_val
-                conv &= (abs(resid_val) < globe_atol + globe_rtol * abs(conv_val))
-                @info @sprintf("    Column %d: resid = %+.2e W m-2 (%+.2f%%)",
-                                iatmos, resid_val, resid_val/conv_val*100
-                                )
+            # Prescribed profiles are state independent. Dynamic profiles are updated
+            # from the newly solved columns using an under-relaxed outer Picard step.
+            source_converged = true
+            if multicol.is_dynamic(globe.redistribution)
+                succ &= multicol.set_redist!(globe; apply_relaxation=true)
+                source_tol = globe_atol + globe_rtol * globe.redistribution_scale
+                source_converged = globe.redistribution_change <= source_tol
+                @info @sprintf("    Redistribution update = %.2e W m-2 (tolerance %.2e)",
+                                globe.redistribution_change, source_tol)
             end
+
+            conservative = multicol.redistribution_is_conservative(globe)
+            conservative || @warn "Redistribution failed area-weighted conservation check"
+            conv = succ && source_converged && conservative
 
             # Converged?
             conv && break

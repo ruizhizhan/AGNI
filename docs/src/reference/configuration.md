@@ -29,6 +29,28 @@ General properties of the planet.
 | `wind_speed      ` | Effective wind speed for sensible heat transport [m s-1]. |
 | `star_Teff       ` | Stellar photospheric temperature [K] used if `input_star=="blackbody"`. |
 
+### `[planet.globe]`
+
+Optional multicolumn geometry and horizontal heat redistribution. See
+[Multicolumn heat redistribution](@ref) for equations, sign conventions, and complete
+examples.
+
+| Parameter | Description |
+| ---------: | :---------- |
+| `lons` | Longitude represented by each column [degrees]. |
+| `lats` | Latitude represented by each column [degrees]. |
+| `area_weights` | Fractional global area of each column; positive values summing to one. Optional (equal weights) for prescribed modes and required for dynamic modes. |
+| `column_roles` | Role of each column. Dynamic modes require exactly one `day` and one `night`. |
+| `redistribution_sol_type` | `constant`, `log_pressure_gaussian`, `static_energy_wind`, or `day_night_circulation`. |
+| `redistribution_form` | For prescribed modes, either pressure/log-pressure `flux` deposition or mass-weighted specific power `q`. |
+| `redistribution_power` | Prescribed column-integrated layer source [W m$^{-2}$]. Must obey the area-weighted global conservation constraint. |
+| `redistribution_pmid` | Gaussian centre pressure for each column [bar]. |
+| `redistribution_pwid` | Gaussian width for each column [dex in $\log_{10}p$]. |
+| `redistribution_wind_speed` | Characteristic wind speed for static-energy exchange [m s$^{-1}$]. |
+| `redistribution_length_scale` | Exchange length [m], default $\pi R_p$. |
+| `redistribution_mass_flux` | Day--night overturning mass-flux amplitude per global area [kg m$^{-2}$ s$^{-1}$]. |
+| `redistribution_relaxation` | Dynamic Picard under-relaxation factor in $(0,1]$, default 0.5. |
+
 
 ## `[files]`
 Input/output files and other paths.

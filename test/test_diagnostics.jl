@@ -109,12 +109,18 @@ end
         @test all(atmos.flux_tot .== 0.0)
         @test all(atmos.flux_cdct .== 0.0)
 
-        # heating-rate helper
+        # Heating-rate helper combines vertical flux convergence with an independent
+        # layer redistribution source; the surface boundary flux remains untouched.
         atmos.flux_tot .= collect(0.0:(atmos.nlev_l-1))
+        fill!(atmos.redistribution_power, 0.0)
+        atmos.redistribution_power[1] = 2.5
         @test energy.calc_hrates!(atmos)
-        expected_hr1 = (atmos.a[1] / atmos.layer_cp[1]) *
-                        (atmos.flux_tot[2] - atmos.flux_tot[1]) /
-                        (atmos.pl[2] - atmos.pl[1]) * 86400.0
+        expected_hr1 = ((atmos.flux_tot[2] - atmos.flux_tot[1]) + 2.5) /
+                        (atmos.layer_σ[1] * atmos.layer_cp[1]) * 86400.0
         @test isapprox(atmos.heating_rate[1], expected_hr1; rtol=rtol)
+        wrong_without_q = (atmos.flux_tot[2] - atmos.flux_tot[1]) /
+                            (atmos.layer_σ[1] * atmos.layer_cp[1]) * 86400.0
+        @test abs(expected_hr1 - wrong_without_q) > 10.0 * eps(expected_hr1)
+        @test isapprox(atmos.flux_tot[end], atmos.nlev_l - 1.0; rtol=0.0, atol=1e-12)
     end
 end

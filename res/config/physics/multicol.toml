@@ -7,7 +7,7 @@ title = "Multicolumn example"
     albedo_b        = 0.18
     s0_fact         = 0.6652
     zenith_angle    = 60.0
-    surface_material= "res/surface_albedos/lunarmarebasalt.dat"
+    surface_material= "greybody"
     albedo_s        = 0.0
     radius          = 6.37e6
     gravity         = 9.81
@@ -24,12 +24,19 @@ title = "Multicolumn example"
     [planet.globe]
         lons        = [  0.0,  60.0,  90.0, 180.0]      # longitudes [deg]
         lats        = [  0.0,   0.0,   0.0,   0.0]      # latitudes [deg]
-        redist_flux = [ -5.0,  -3.0,   2.0,   6.0]      # heat entering this column [W m-2]
-        redist_Pmid = [  1e0,   1e0,   1e0,   1e0]      # pressure to apply deep heating [bar]
-        redist_Pwid = [  4.0,   4.0,   4.0,   4.0]      # width of deep heating [log P]
+        area_weights = [0.25, 0.25, 0.25, 0.25]         # fractions of global area; sum to one
+        column_roles = ["day", "day", "terminator", "night"]
+
+        # Prescribed schemes: "constant" or "log_pressure_gaussian".
+        # Dynamic two-column schemes: "static_energy_wind" or "day_night_circulation".
+        redistribution_sol_type = "log_pressure_gaussian"
+        redistribution_form = "q"                       # "flux" or specific power "q"
+        redistribution_power = [-5.0, -3.0, 2.0, 6.0]  # column-integrated source [W m-2]
+        redistribution_pmid = [1.0, 1.0, 1.0, 1.0]     # Gaussian centre [bar]
+        redistribution_pwid = [0.8, 0.8, 0.8, 0.8]     # Gaussian width [dex]
 
 [files]
-    input_sf        = "res/spectral_files/Frostflow/16/Frostflow.sf" #"greygas"
+    input_sf        = "greygas"
     input_star      = "res/stellar_spectra/sun.txt"
     output_dir      = "out/"
 

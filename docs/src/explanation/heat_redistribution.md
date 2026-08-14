@@ -1,0 +1,252 @@
+# Multicolumn heat redistribution
+
+This page is the mathematical and code-level contract for horizontal heat
+redistribution in AGNI. Read it before changing or diagnosing a multicolumn run.
+
+## Energy equation and sign convention
+
+For column $j$ and model layer $i$, AGNI stores a layer-integrated redistribution
+source
+
+```math
+S_{j,i}\quad [\mathrm{W\,m^{-2}}],
+```
+
+where positive values heat the column and negative values cool it. The corresponding
+specific power is
+
+```math
+q_{j,i} = \frac{S_{j,i}}{\sigma_{j,i}}
+\quad [\mathrm{W\,kg^{-1}}],
+```
+
+where $\sigma_{j,i}$ is the layer mass per unit column area. If $F_\mathrm{net}$
+contains all resolved **vertical** energy fluxes other than redistribution, the
+finite-volume temperature tendency is
+
+```math
+\frac{\mathrm{d}T_{j,i}}{\mathrm{d}t}
+= \frac{q_{j,i}}{c_{p,j,i}}
++ \frac{F_{\mathrm{net},j,i+1}-F_{\mathrm{net},j,i}}
+       {\sigma_{j,i}c_{p,j,i}}.
+```
+
+Under the thin, constant-gravity approximation,
+$\sigma_i\simeq\Delta p_i/g_i$, so this becomes
+
+```math
+\frac{\mathrm{d}T}{\mathrm{d}t}
+\simeq \frac{q}{c_p}+\frac{g}{c_p}\frac{\partial F_\mathrm{net}}{\partial p}.
+```
+
+The equilibrium residual used by the temperature solver is therefore
+
+```math
+R_{j,i}=F_{\mathrm{net},j,i+1}-F_{\mathrm{net},j,i}+S_{j,i}.
+```
+
+Redistribution is deliberately **not** added to `flux_tot`: it is a horizontal
+layer source rather than a vertical flux at the bottom or top boundary. Single-column
+`deep_heating` remains an independent physical source and can be enabled in a
+multicolumn calculation.
+
+## Difference from the legacy implementation
+
+The previous multicolumn path reused `set_deep_heating!`. It converted the requested
+redistribution into a cumulative cell-edge flux `flux_deep`, added that array to
+`flux_tot`, and obtained layer heating only by differencing adjacent edges. In discrete
+form, a legacy redistribution flux $F_{\mathrm{red}}$ implied
+
+```math
+S_i^{\mathrm{legacy}}=F_{\mathrm{red},i+1}-F_{\mathrm{red},i}.
+```
+
+A direct source and a cumulative flux are mathematically interchangeable only when
+the cumulative flux is constructed from the same $S_i$, has no unintentional boundary
+remainder, and uses the same vertical integration measure. Those conditions were not
+explicit in the old interface: redistribution shared the single-column deep-heating
+normalisation and its `boundary_flux` behaviour, so part of the requested power could
+appear as a bottom boundary flux. It also made a horizontal exchange look like a
+resolved vertical transport in `fl_tot`.
+
+The new representation stores $S_i$ and $q_i=S_i/\sigma_i$ directly. It therefore
+keeps both model boundaries unchanged, makes the conservation constraint explicit,
+and separates the choice of a pressure-space deposition profile from a mass-specific
+heating profile. In particular, under hydrostatic balance a prescribed $q(p)$ gives
+
+```math
+S_i \simeq q(p_i)\frac{\Delta p_i}{g_i},
+```
+
+whereas the legacy log-pressure Gaussian deposited power approximately as
+$S_i\propto G_i\Delta\ln p_i$. These are different profiles even when they use the
+same Gaussian centre and width: the former follows atmospheric mass and gravity,
+while the latter follows equal intervals of log pressure.
+
+## Prescribed vertical profiles
+
+The user provides the integrated source $Q_j=\sum_i S_{j,i}$ for each column through
+`redistribution_power`. Let $\Delta p_i=p_{i+1/2}-p_{i-1/2}$,
+$\Delta\ln p_i=\ln(p_{i+1/2}/p_{i-1/2})$, and
+
+```math
+G_i=\exp\left[-\frac{1}{2}
+\left(\frac{\log_{10}p_i-\log_{10}p_0}{w}\right)^2\right],
+```
+
+where $p_0$ is in bar in the configuration (Pa internally) and $w$ is in dex.
+The four prescribed choices are:
+
+| `redistribution_sol_type` | `redistribution_form` | Layer source |
+|:--|:--|:--|
+| `constant` | `flux` | $S_i=Q\,\Delta p_i/\sum_k\Delta p_k$ |
+| `log_pressure_gaussian` | `flux` | $S_i=Q\,G_i\Delta\ln p_i/\sum_kG_k\Delta\ln p_k$ |
+| `constant` | `q` | $S_i=Q\,\sigma_i/\sum_k\sigma_k$ |
+| `log_pressure_gaussian` | `q` | $S_i=Q\,G_i\sigma_i/\sum_kG_k\sigma_k$ |
+
+The distinction is the integration measure. A `flux` profile prescribes how the
+column-integrated power is deposited in pressure or log-pressure space. A `q` profile
+prescribes specific power and converts it to layer power using mass. The Gaussian
+width is always interpreted in base-10 log pressure; no hidden factor of $\ln 10$
+is applied.
+
+For column area fractions $w_j$, prescribed redistribution must satisfy
+
+```math
+\sum_j w_j Q_j=0.
+```
+
+This is a global integral constraint. Prescribed columns may deposit their gains and
+losses at different levels, so conservation is not required separately in every
+layer.
+
+## Static-energy wind exchange
+
+`static_energy_wind` is a two-column closure with exactly one `day` and one `night`
+column. The dry static energy is
+
+```math
+h_j(p)=h_{\mathrm{sens},j}(p)+\Phi_j(p),
+```
+
+with mixture sensible enthalpy
+
+```math
+h_{\mathrm{sens},j}=\sum_g y_{g,j}
+\int_0^{T_j} c_{p,g}(T')\,\mathrm{d}T',
+```
+
+where $y_g$ is gas mass fraction. AGNI integrates its piecewise-linear $c_p(T)$
+tables exactly. The potential $\Phi$ is integrated upwards from the surface using
+the effective acceleration already calculated for the column.
+
+With $\tau=L/u$, area fractions $w_D,w_N$, and layer masses
+$M_D=w_D\sigma_D$, $M_N=w_N\sigma_N$, the globally referenced layer exchange is
+
+```math
+E_i=\frac{M_{D,i}M_{N,i}}{M_{D,i}+M_{N,i}}
+\frac{h_{D,i}-h_{N,i}}{\tau}.
+```
+
+The local column sources are
+
+```math
+S_{D,i}=-\frac{E_i}{w_D},\qquad
+S_{N,i}=+\frac{E_i}{w_N}.
+```
+
+Thus the hotter or higher-static-energy column loses energy and
+$w_DS_{D,i}+w_NS_{N,i}=0$ in every layer. The default length scale is $\pi R_p$.
+
+## Simplified day--night circulation
+
+`day_night_circulation` is also restricted to one day and one night column. The
+parameter $\dot m_0$ is a mass-flux amplitude per unit global area. For $N$ layers,
+top to bottom,
+
+```math
+\dot m_i=\dot m_0\left(1-2\frac{i-1}{N-1}\right).
+```
+
+Positive values carry dayside air to the nightside; negative values carry nightside
+air to the dayside. The profile is corrected for round-off so that
+$\sum_i\dot m_i=0$. Energy is evaluated with the donor's static energy:
+
+```math
+E_i =
+\begin{cases}
+\dot m_i h_{D,i}, & \dot m_i\geq0,\\
+\dot m_i h_{N,i}, & \dot m_i<0,
+\end{cases}
+\qquad
+S_{D,i}=-E_i/w_D,\quad S_{N,i}=E_i/w_N.
+```
+
+This conserves energy area-weightedly in every layer and closes the column-integrated
+mass exchange. Version 1 does not transport composition, clouds, condensates, or
+momentum, and it does not represent explicit vertical energy transport along the two
+return branches. A future generalisation could accept double-Gaussian, tabulated, or
+smooth mass-flux profiles and a resolved vertical loop.
+
+## Configuration
+
+A prescribed Gaussian specific-power profile can be configured as follows:
+
+```toml
+[planet.globe]
+lons = [0.0, 180.0]
+lats = [0.0, 0.0]
+area_weights = [0.5, 0.5]
+column_roles = ["day", "night"]
+redistribution_sol_type = "log_pressure_gaussian"
+redistribution_form = "q"
+redistribution_power = [-100.0, 100.0] # W m-2, local column area
+redistribution_pmid = [0.1, 0.1]       # bar
+redistribution_pwid = [0.7, 0.7]       # dex
+```
+
+For static-energy exchange, replace the scheme-specific keys with:
+
+```toml
+redistribution_sol_type = "static_energy_wind"
+redistribution_wind_speed = 50.0       # m s-1
+redistribution_length_scale = 2.0e7    # m; optional, default pi*planet.radius
+redistribution_relaxation = 0.5
+```
+
+For the simplified circulation, use:
+
+```toml
+redistribution_sol_type = "day_night_circulation"
+redistribution_mass_flux = 2.0e-4      # kg m-2(global) s-1
+redistribution_relaxation = 0.5
+```
+
+Dynamic schemes require identical pressure grids, exactly two columns, explicit area
+weights, and exactly one `day` and one `night` role. Prescribed schemes default to
+equal area weights if they are omitted.
+
+## Solver coupling and diagnostics
+
+Prescribed sources are calculated once. Dynamic sources are updated after each pair
+of column solves with Picard under-relaxation
+
+```math
+S^{(n+1)}=(1-\alpha)S^{(n)}+\alpha S^*,
+```
+
+where `redistribution_relaxation` is $\alpha$ (default 0.5). The globe converges when
+both column solves succeed, the largest source update is below the flux tolerance,
+and the area-weighted conservation check passes. Equal top-of-atmosphere flux in all
+columns is not imposed: stellar forcing and local states may legitimately produce
+different TOA fluxes.
+
+Each column NetCDF file contains:
+
+* `redist_power` -- $S_i$ in W m$^{-2}$;
+* `redist_q` -- $q_i$ in W kg$^{-1}$;
+* `redist_mass_flux` -- the signed circulation profile in kg m$^{-2}$ s$^{-1}$;
+* global attributes for scheme, form, role, and area weight.
+
+`fl_tot` continues to contain only resolved vertical fluxes. `hrate` includes both
+vertical flux convergence and redistribution.
