@@ -166,16 +166,32 @@ $w_DS_{D,i}+w_NS_{N,i}=0$ in every layer. The default length scale is $\pi R_p$.
 ## Simplified day--night circulation
 
 `day_night_circulation` is also restricted to one day and one night column. The
-parameter $\dot m_0$ is a mass-flux amplitude per unit global area. For $N$ layers,
-top to bottom,
+parameter $\dot M_0$ is the one-way, branch-integrated mass transport per unit global
+area. It is therefore invariant to vertical resolution. Let $x$ be normalised
+log-pressure across the active layer edges and let $r_i$ be the layer integral of a
+linear overturning shape:
 
 ```math
-\dot m_i=\dot m_0\left(1-2\frac{i-1}{N-1}\right).
+x=\frac{\ln p-\ln p_{\mathrm{top,edge}}}
+        {\ln p_{\mathrm{bottom,edge}}-\ln p_{\mathrm{top,edge}}},
+\qquad r_i=\int_{x_{i-1/2}}^{x_{i+1/2}}(1-2x)\,\mathrm{d}x.
 ```
 
-Positive values carry dayside air to the nightside; negative values carry nightside
-air to the dayside. The profile is corrected for round-off so that
-$\sum_i\dot m_i=0$. Energy is evaluated with the donor's static energy:
+The positive and negative parts are normalised separately:
+
+```math
+\dot m_i =
+\begin{cases}
+\dot M_0 r_i/\sum_{r_k>0}r_k, & r_i>0,\\
+\dot M_0 r_i/(-\sum_{r_k<0}r_k), & r_i<0,\\
+0, & r_i=0.
+\end{cases}
+```
+
+Consequently $\sum_{\dot m_i>0}\dot m_i=\dot M_0$,
+$\sum_{\dot m_i<0}\dot m_i=-\dot M_0$, and $\sum_i\dot m_i=0$ for every valid
+vertical grid. Positive values carry dayside air to the nightside; negative values
+carry nightside air to the dayside. Energy is evaluated with the donor's static energy:
 
 ```math
 E_i =
@@ -223,7 +239,7 @@ For the simplified circulation, use:
 
 ```toml
 redistribution_sol_type = "day_night_circulation"
-redistribution_mass_flux = 2.0e-4      # kg m-2(global) s-1
+redistribution_mass_flux = 2.0e-4      # one-way branch total, kg m-2(global) s-1
 redistribution_relaxation = 0.5
 ```
 
@@ -308,6 +324,13 @@ the saved source is the old Picard iterate used in the first new update. For a t
 surface, the first new outer iteration performs the surface-boundary update, exactly
 as the next iteration of an uninterrupted run would. `execution.globe_iters` is the
 maximum number of **additional** outer iterations for this invocation.
+
+`day_night_circulation` restart files must also declare
+`redistribution_mass_flux_convention="branch_integrated_log_pressure_v1"`. Files
+written before this convention was introduced are rejected rather than silently
+changing the circulation strength. Historical outputs remain valid records of the old
+endpoint-amplitude convention, but their configured mass-flux values must be
+recalibrated before a new run.
 
 Always choose a new `files.output_dir` (and `files.io_dir`, when set). Restart never
 appends to or cleans the directory containing its input NetCDF files.

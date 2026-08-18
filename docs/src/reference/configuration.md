@@ -48,7 +48,7 @@ examples.
 | `redistribution_pwid` | Gaussian width for each column [dex in $\log_{10}p$]. |
 | `redistribution_wind_speed` | Characteristic wind speed for static-energy exchange [m s$^{-1}$]. |
 | `redistribution_length_scale` | Exchange length [m], default $\pi R_p$. |
-| `redistribution_mass_flux` | Day--night overturning mass-flux amplitude per global area [kg m$^{-2}$ s$^{-1}$]. |
+| `redistribution_mass_flux` | One-way, branch-integrated day--night overturning mass transport per global area [kg m$^{-2}$ s$^{-1}$]. Each branch carries this total independently of vertical resolution. |
 | `redistribution_relaxation` | Dynamic Picard under-relaxation factor in $(0,1]$, default 0.5. |
 | `redistribution_ptop`, `redistribution_pbottom` | Optional explicit active-window pressures [bar]. They must be supplied together and override automatic optical-depth boundaries. |
 | `redistribution_tau_top`, `redistribution_tau_bottom` | Effective broadband thermal optical-depth thresholds for automatic boundaries; defaults 0.01 and 10.0. |

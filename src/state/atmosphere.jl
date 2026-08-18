@@ -380,7 +380,7 @@ module atmosphere
         redistribution_tau_eff::Array{Float64,1} # Shared effective LW optical depth at cell edges
         redistribution_power::Array{Float64,1} # Integrated power deposited in each layer [W m-2]
         redistribution_q::Array{Float64,1}     # Specific heating power in each layer [W kg-1]
-        redistribution_mass_flux::Array{Float64,1} # Signed day-to-night mass flux [kg m-2 s-1]
+        redistribution_mass_flux::Array{Float64,1} # Layer share of signed branch-integrated mass transport [kg m-2 s-1]
 
         # Total energy flux
         flux_dif::Array{Float64,1}      # Flux lost at each level [W m-2] (positive is heating up)

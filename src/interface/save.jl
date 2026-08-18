@@ -119,6 +119,9 @@ module save
             ds.attrib["redistribution_tau_top"] = atmos.redistribution_tau_top
             ds.attrib["redistribution_tau_bottom"] = atmos.redistribution_tau_bottom
             ds.attrib["redistribution_direction_ok"] = string(atmos.redistribution_direction_ok)
+            ds.attrib["redistribution_mass_flux_convention"] =
+                atmos.redistribution_sol_type == "day_night_circulation" ?
+                    "branch_integrated_log_pressure_v1" : "none"
 
             plat::String = "Generic"
             if Sys.isapple()
@@ -316,7 +319,7 @@ module save
             var_fdiff =     defVar(ds, "fl_dif",    Float64, ("nlev_c",)         ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Vertical flux convergence in each layer, excluding horizontal redistribution"))
             var_redp =      defVar(ds, "redist_power", Float64, ("nlev_c",)       ;  nc_comp..., attrib = OrderedDict("units" => "W m-2", "long_name" => "Horizontal heat redistribution deposited in each layer, positive heating"))
             var_redq =      defVar(ds, "redist_q", Float64, ("nlev_c",)           ;  nc_comp..., attrib = OrderedDict("units" => "W kg-1", "long_name" => "Specific horizontal heat redistribution power, positive heating"))
-            var_redm =      defVar(ds, "redist_mass_flux", Float64, ("nlev_c",)   ;  nc_comp..., attrib = OrderedDict("units" => "kg m-2 s-1", "long_name" => "Signed day-to-night circulation mass flux per global area"))
+            var_redm =      defVar(ds, "redist_mass_flux", Float64, ("nlev_c",)   ;  nc_comp..., attrib = OrderedDict("units" => "kg m-2 s-1", "long_name" => "Layer allocation of signed branch-integrated day-to-night circulation mass transport per global area"))
             var_redtau =    defVar(ds, "redist_tau_eff", Float64, ("nlev_l",)     ;  nc_comp..., attrib = OrderedDict("units" => "1", "long_name" => "Frozen area-weighted effective broadband LW optical depth shared by all columns"))
             var_hr =        defVar(ds, "hrate",     Float64, ("nlev_c",)         ;  nc_comp..., attrib = OrderedDict("units" => "K day-1", "long_name" => "Heating rate"))
             var_kzz =       defVar(ds, "Kzz",       Float64, ("nlev_l",)         ;  nc_comp..., attrib = OrderedDict("units" => "m2 s-1", "long_name" => "Vertical eddy diffusion coefficient from MLT scheme"))

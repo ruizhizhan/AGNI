@@ -4,6 +4,7 @@
 
 using Test
 using AGNI
+using NCDatasets
 
 ROOT_DIR = abspath(joinpath(dirname(abspath(@__FILE__)), "../"))
 OUT_DIR = joinpath(ROOT_DIR, "out/")
@@ -241,16 +242,60 @@ end
         multicol.deconstruct!(globe)
     end
 
-    # A two-branch overturning profile sends upper mass day-to-night and lower mass
-    # night-to-day, closes its mass budget, and exchanges only energy (not composition).
+    # A branch-integrated overturning profile must carry the same one-way mass on
+    # uniform and non-uniform grids, while rejecting grids that cannot resolve a loop.
     @testset "circulation_closes_mass_and_energy_budgets" begin
-        profile = multicol.circulation_mass_profile(9, 2e-4)
-        @test isapprox(profile[1], 2e-4; rtol=0.0, atol=1e-15)
-        @test isapprox(profile[end], -2e-4; rtol=0.0, atol=1e-15)
+        branch_transport = 2e-4
+        profile = multicol.circulation_mass_profile(9, branch_transport)
+        @test isapprox(sum(max.(profile, 0.0)), branch_transport;
+                        rtol=1e-12, atol=1e-18)
+        @test isapprox(sum(min.(profile, 0.0)), -branch_transport;
+                        rtol=1e-12, atol=1e-18)
         @test all(diff(profile) .< 0.0)
-        @test isapprox(sum(profile), 0.0; rtol=0.0, atol=1e-15)
-        @test_throws ArgumentError multicol.circulation_mass_profile(1, 2e-4)
+        @test isapprox(sum(profile), 0.0; rtol=0.0, atol=1e-18)
+
+        edges20 = 10.0 .^ range(-5.0, 2.0; length=21)
+        edges40 = 10.0 .^ range(-5.0, 2.0; length=41)
+        irregular_edges = exp.([0.0, 0.04, 0.18, 0.43, 0.58, 0.81, 1.0])
+        profiles = [multicol.circulation_mass_profile(edges20, branch_transport),
+                    multicol.circulation_mass_profile(edges40, branch_transport),
+                    multicol.circulation_mass_profile(irregular_edges, branch_transport)]
+        for candidate in profiles
+            @test isapprox(sum(max.(candidate, 0.0)), branch_transport;
+                            rtol=1e-12, atol=1e-18)
+            @test isapprox(sum(min.(candidate, 0.0)), -branch_transport;
+                            rtol=1e-12, atol=1e-18)
+            @test isapprox(sum(candidate), 0.0; rtol=0.0, atol=1e-18)
+        end
+
+        # A smooth static-energy field must approach the same integrated transport
+        # as the log-pressure grid is refined. The old endpoint-amplitude profile
+        # instead has almost twice the gross transport at 40 layers.
+        function integrated_exchange(edges, mass_profile)
+            log_edges = log.(edges)
+            x_edges = (log_edges .- log_edges[1]) ./
+                        (log_edges[end] - log_edges[1])
+            x_centres = @. 0.5 * (x_edges[1:end-1] + x_edges[2:end])
+            h_day = @. 1.0e6 + 2.0e5 * x_centres
+            h_night = @. 8.0e5 + 1.0e5 * x_centres
+            donor = ifelse.(mass_profile .>= 0.0, h_day, h_night)
+            return sum(mass_profile .* donor)
+        end
+        exchange20 = integrated_exchange(edges20, profiles[1])
+        exchange40 = integrated_exchange(edges40, profiles[2])
+        @test isapprox(exchange20, exchange40; rtol=1e-2, atol=1e-10)
+        old20 = collect(range(branch_transport, -branch_transport; length=20))
+        old40 = collect(range(branch_transport, -branch_transport; length=40))
+        old_ratio = sum(max.(old40, 0.0)) / sum(max.(old20, 0.0))
+        @test old_ratio > 1.9
+        @test abs(exchange20 - exchange40) < 0.01 * abs(exchange40)
+
+        @test_throws ArgumentError multicol.circulation_mass_profile(1, branch_transport)
+        @test_throws ArgumentError multicol.circulation_mass_profile([1.0, 10.0], branch_transport)
         @test_throws DomainError multicol.circulation_mass_profile(9, 0.0)
+        @test_throws DomainError multicol.circulation_mass_profile([1.0, 10.0, 5.0], branch_transport)
+        @test_throws DomainError multicol.circulation_mass_profile([0.0, 1.0, 10.0], branch_transport)
+        @test_throws DomainError multicol.circulation_mass_profile([1.0, NaN, 10.0], branch_transport)
 
         atmos = _make_grey_atmos(nlev_c=15)
         cfg = Dict{String,Any}(
@@ -269,9 +314,37 @@ end
         @test day_source[end] > 0.0
         @test maximum(abs.(0.4 .* day_source .+ 0.6 .* night_source)) < 1e-10
         @test isapprox(sum(globe.atmos_arr[1].redistribution_mass_flux), 0.0; rtol=0.0, atol=1e-15)
+        @test isapprox(sum(max.(globe.atmos_arr[1].redistribution_mass_flux, 0.0)),
+                        branch_transport; rtol=1e-12, atol=1e-18)
+        @test isapprox(sum(min.(globe.atmos_arr[1].redistribution_mass_flux, 0.0)),
+                        -branch_transport; rtol=1e-12, atol=1e-18)
         @test all(isapprox.(globe.atmos_arr[1].gas_vmr["N2"], composition_before;
                             rtol=0.0, atol=1e-15))
         multicol.deconstruct!(globe)
+
+        # End-to-end grey-atmosphere smoke on the same physical pressure window.
+        grey_transport = Float64[]
+        for nlev_c in (20, 40)
+            grey_atmos = _make_grey_atmos(nlev_c=nlev_c)
+            grey_cfg = copy(cfg)
+            grey_cfg["redistribution_ptop"] = 1e-4
+            grey_cfg["redistribution_pbottom"] = 0.1
+            grey_globe = _construct_globe(grey_atmos, grey_cfg)
+            grey_mask = grey_globe.redistribution.active_mask
+            grey_mass = grey_globe.atmos_arr[1].redistribution_mass_flux
+            @test isapprox(sum(max.(grey_mass, 0.0)), branch_transport;
+                            rtol=1e-12, atol=1e-18)
+            @test isapprox(sum(min.(grey_mass, 0.0)), -branch_transport;
+                            rtol=1e-12, atol=1e-18)
+            @test all(iszero, grey_mass[.!grey_mask])
+            @test all(iszero, grey_globe.atmos_arr[1].redistribution_power[.!grey_mask])
+            @test maximum(abs.(0.4 .* grey_globe.atmos_arr[1].redistribution_power .+
+                                0.6 .* grey_globe.atmos_arr[2].redistribution_power)) < 1e-10
+            push!(grey_transport,
+                    sum(grey_globe.atmos_arr[1].redistribution_power[grey_mask]))
+            multicol.deconstruct!(grey_globe)
+        end
+        @test isapprox(grey_transport[1], grey_transport[2]; rtol=1e-2, atol=1e-10)
     end
 
     # A mid-atmosphere explicit window must bound all four schemes without changing
@@ -533,5 +606,44 @@ end
         @test !multicol.construct!(bad_globe, atmos, [0.0, 180.0], [0.0, 0.0],
                                     bad_redist; restart_files=restart_files)
         multicol.deconstruct!(restored)
+    end
+
+    # New circulation restarts must declare the branch-integrated convention;
+    # deleting that marker emulates a legacy endpoint-amplitude restart and must fail.
+    @testset "circulation_restart_requires_resolution_invariant_convention" begin
+        atmos = _make_grey_atmos(nlev_c=15)
+        cfg = Dict{String,Any}(
+            "redistribution_sol_type" => "day_night_circulation",
+            "area_weights" => [0.4, 0.6],
+            "column_roles" => ["day", "night"],
+            "redistribution_mass_flux" => 2e-4,
+            "redistribution_relaxation" => 0.3,
+            "redistribution_ptop" => 1e-6,
+            "redistribution_pbottom" => 1.0,
+        )
+        saved = _construct_globe(atmos, cfg)
+        restart_files = [joinpath(OUT_DIR, "circulation_restart_day.nc"),
+                            joinpath(OUT_DIR, "circulation_restart_night.nc")]
+        AGNI.save.write_ncdf(saved.atmos_arr[1], restart_files[1])
+        AGNI.save.write_ncdf(saved.atmos_arr[2], restart_files[2])
+        multicol.deconstruct!(saved)
+
+        valid_redist = multicol.configure_redistribution(cfg, 2, atmos.rp)
+        valid = multicol.Globe_t()
+        @test multicol.construct!(valid, atmos, [0.0, 180.0], [0.0, 0.0],
+                                    valid_redist; restart_files=restart_files)
+        @test valid.is_restart
+        @test isapprox(sum(max.(valid.atmos_arr[1].redistribution_mass_flux, 0.0)),
+                        2e-4; rtol=1e-12, atol=1e-18)
+        multicol.deconstruct!(valid)
+
+        Dataset(restart_files[1], "a") do ds
+            delete!(ds.attrib, "redistribution_mass_flux_convention")
+        end
+        legacy_redist = multicol.configure_redistribution(cfg, 2, atmos.rp)
+        legacy = multicol.Globe_t()
+        @test !multicol.construct!(legacy, atmos, [0.0, 180.0], [0.0, 0.0],
+                                    legacy_redist; restart_files=restart_files)
+        @test !legacy.is_constructed
     end
 end

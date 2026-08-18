@@ -181,6 +181,7 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test isapprox(ds.attrib["redistribution_tau_top"], 0.01; rtol=0.0, atol=1e-15)
             @test isapprox(ds.attrib["redistribution_tau_bottom"], 10.0; rtol=0.0, atol=1e-14)
             @test ds.attrib["redistribution_direction_ok"] == "false"
+            @test ds.attrib["redistribution_mass_flux_convention"] == "none"
 
             # Check dimensions
             @test haskey(ds.dim, "nlev_c")
@@ -209,6 +210,8 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
             @test haskey(ds, "redist_power")
             @test haskey(ds, "redist_q")
             @test haskey(ds, "redist_mass_flux")
+            @test occursin("branch-integrated",
+                            ds["redist_mass_flux"].attrib["long_name"])
             @test haskey(ds, "redist_tau_eff")
             @test ds["redist_tau_eff"].attrib["units"] == "1"
 

@@ -43,6 +43,13 @@ title = "Multicolumn example"
         redistribution_pmid = [1.0, 1.0, 1.0, 1.0]     # Gaussian centre [bar]
         redistribution_pwid = [0.8, 0.8, 0.8, 0.8]     # Gaussian width [dex]
 
+        # For a two-column day_night_circulation case, replace the prescribed keys
+        # above with the following. This is the total carried by each one-way branch,
+        # independent of the number of active vertical layers.
+        # redistribution_sol_type = "day_night_circulation"
+        # redistribution_mass_flux = 2.0e-4             # kg m-2(global) s-1
+        # redistribution_relaxation = 0.5
+
 [files]
     input_sf        = "greygas"
     input_star      = "res/stellar_spectra/sun.txt"

@@ -40,7 +40,7 @@ module multicol
         pwid::Array{Float64,1}           # Gaussian width [dex]
         wind_speed::Float64              # characteristic horizontal wind speed [m s-1]
         length_scale::Float64             # characteristic exchange length [m]
-        mass_flux::Float64               # overturning mass-flux amplitude [kg m-2 s-1]
+        mass_flux::Float64               # one-way overturning branch transport [kg m-2 s-1]
         relaxation::Float64              # Picard under-relaxation factor
         boundary_mode::String            # "optical_depth" or explicit "pressure"
         ptop::Float64                    # active-window top pressure [Pa]
@@ -295,7 +295,7 @@ module multicol
             mass_flux = _cfg_number(cfg, "redistribution_mass_flux")
             isnothing(mass_flux) && return nothing
             if !isfinite(mass_flux) || (mass_flux <= 0.0)
-                @error "Config: redistribution_mass_flux must be positive and finite"
+                @error "Config: redistribution_mass_flux branch transport must be positive and finite"
                 return nothing
             end
         end
@@ -764,6 +764,11 @@ module multicol
             metadata_ok &= _restart_attr_matches(ds, "redistribution_form", redist.form, i)
             metadata_ok &= _restart_attr_matches(ds, "redistribution_role", redist.column_roles[i], i)
             metadata_ok &= _restart_attr_matches(ds, "redistribution_area_weight", redist.area_weights[i], i)
+            if redist.sol_type == "day_night_circulation"
+                metadata_ok &= _restart_attr_matches(ds,
+                    "redistribution_mass_flux_convention",
+                    "branch_integrated_log_pressure_v1", i)
+            end
             metadata_ok &= _restart_attr_matches(ds, "redistribution_boundary_mode", redist.boundary_mode, i)
             metadata_ok &= _restart_attr_matches(ds, "redistribution_tau_top", redist.tau_top, i)
             metadata_ok &= _restart_attr_matches(ds, "redistribution_tau_bottom", redist.tau_bottom, i)
@@ -1132,16 +1137,66 @@ module multicol
         return result
     end
 
-    function circulation_mass_profile(nlev::Int64, amplitude::Float64)::Array{Float64,1}
+    """
+    Construct a resolution-invariant two-branch circulation profile.
+
+    `pressure_edges` contains the increasing pressure edges of the active window.
+    The linear overturning shape is integrated in normalised log-pressure, then its
+    positive and negative branches are separately normalised so that each carries
+    `branch_transport` per unit global area.
+    """
+    function circulation_mass_profile(pressure_edges::AbstractVector{<:Real},
+                                        branch_transport::Float64)::Array{Float64,1}
+        nlev = length(pressure_edges) - 1
         if nlev < 2
             throw(ArgumentError("day_night_circulation requires at least two vertical layers"))
         end
-        if !isfinite(amplitude) || (amplitude <= 0.0)
-            throw(DomainError(amplitude, "Circulation mass-flux amplitude must be positive and finite"))
+        if !isfinite(branch_transport) || (branch_transport <= 0.0)
+            throw(DomainError(branch_transport,
+                "Circulation branch transport must be positive and finite"))
         end
-        profile = collect(range(amplitude, -amplitude; length=nlev))
-        profile .-= sum(profile) / nlev
+
+        edges = Float64.(pressure_edges)
+        if any(x -> !isfinite(x) || (x <= 0.0), edges)
+            throw(DomainError(edges,
+                "Circulation pressure edges must be positive and finite"))
+        end
+        if any(diff(edges) .<= 0.0)
+            throw(DomainError(edges,
+                "Circulation pressure edges must be strictly increasing"))
+        end
+
+        log_edges = log.(edges)
+        x_edges = (log_edges .- log_edges[1]) ./
+                    (log_edges[end] - log_edges[1])
+        # Integral of the linear shape (1 - 2x) across each model layer.
+        primitive = @. x_edges - x_edges^2
+        raw_profile = diff(primitive)
+        positive = raw_profile .> 0.0
+        negative = raw_profile .< 0.0
+        if !any(positive) || !any(negative)
+            throw(DomainError(raw_profile,
+                "Circulation grid must resolve both overturning branches"))
+        end
+
+        profile = zeros(Float64, nlev)
+        profile[positive] .= branch_transport .* raw_profile[positive] ./
+                                sum(raw_profile[positive])
+        profile[negative] .= branch_transport .* raw_profile[negative] ./
+                                (-sum(raw_profile[negative]))
+        # Remove the final floating-point remainder without changing the positive branch.
+        profile[findlast(negative)] -= sum(profile)
         return profile
+    end
+
+    """Construct the branch-integrated profile on a uniform log-pressure grid."""
+    function circulation_mass_profile(nlev::Int64,
+                                        branch_transport::Float64)::Array{Float64,1}
+        if nlev < 2
+            throw(ArgumentError("day_night_circulation requires at least two vertical layers"))
+        end
+        pressure_edges = exp.(range(0.0, 1.0; length=nlev + 1))
+        return circulation_mass_profile(pressure_edges, branch_transport)
     end
     export circulation_mass_profile
 
@@ -1152,7 +1207,11 @@ module multicol
         h_day = static_energy(globe.atmos_arr[day])
         h_night = static_energy(globe.atmos_arr[night])
         active_indices = findall(redist.active_mask)
-        active_profile = circulation_mass_profile(length(active_indices), redist.mass_flux)
+        if any(diff(active_indices) .!= 1)
+            throw(ArgumentError("Circulation active layers must form one contiguous window"))
+        end
+        active_edges = globe.atmos_arr[day].pl[first(active_indices):last(active_indices)+1]
+        active_profile = circulation_mass_profile(active_edges, redist.mass_flux)
         mass_profile = zeros(Float64, length(h_day))
         mass_profile[active_indices] .= active_profile
         result = [zeros(Float64, length(h_day)), zeros(Float64, length(h_day))]
