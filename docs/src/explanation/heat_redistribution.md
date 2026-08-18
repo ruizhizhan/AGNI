@@ -281,6 +281,37 @@ advective or wave timescales. See
 [Koll & Abbot (2016)](https://arxiv.org/abs/1605.01066), and
 [Koll (2019)](https://arxiv.org/abs/1907.13145) for the relevant scaling arguments.
 
+## Restarting a multicolumn solve
+
+Each column must be restarted from its own saved NetCDF file, in the same order as
+`lons`, `lats`, `column_roles`, and `area_weights`:
+
+```toml
+[planet.globe]
+restart_files = [
+    "/previous/output/atm.col001.nc",
+    "/previous/output/atm.col002.nc",
+]
+```
+
+The paths must be absolute, existing, distinct, and outside the new output directory
+when `execution.clean_output=true`. A restart restores each column's temperature,
+surface temperature, type-2 conductive skin depth, composition, redistribution
+source/specific power/mass flux, and the frozen `redist_tau_eff`, `ptop`, and
+`pbottom`. The optical-depth window is not diagnosed again, and one column's state is
+never copied into another.
+
+The configuration remains authoritative for fixed physics and solver settings. AGNI
+rejects incompatible pressure grids, gases, redistribution scheme/form, role, area
+weight, boundary mode or thresholds, `tmp_magma`, and `skin_k`. For dynamic schemes,
+the saved source is the old Picard iterate used in the first new update. For a type-2
+surface, the first new outer iteration performs the surface-boundary update, exactly
+as the next iteration of an uninterrupted run would. `execution.globe_iters` is the
+maximum number of **additional** outer iterations for this invocation.
+
+Always choose a new `files.output_dir` (and `files.io_dir`, when set). Restart never
+appends to or cleans the directory containing its input NetCDF files.
+
 ## Solver coupling and diagnostics
 
 Prescribed sources are calculated once. Dynamic sources are updated after each pair

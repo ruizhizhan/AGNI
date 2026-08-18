@@ -7,6 +7,7 @@ module solve_globe
 
     using Printf
     using LoggingExtras
+    using Statistics
 
     import ..atmosphere
     import ..multicol
@@ -43,8 +44,10 @@ module solve_globe
             # Assume success during this iteration
             succ = true
 
-            # Update boundary conditions, after first iteration
-            if iter>1
+            # A restart resumes after a completed outer iteration, so its first new
+            # iteration must perform the surface update that normally starts at two.
+            restart_iteration = globe.is_restart && (iter == 1)
+            if (iter > 1) || restart_iteration
                 succ &= multicol.set_surface_bc!(globe, kwargs[:sol_type])
                 @info "Updated columns' surface boundary conditions"
             end
@@ -67,9 +70,27 @@ module solve_globe
                                 globe.redistribution_change, source_tol)
             end
 
+            # A shared type-2 magma temperature is not sufficient by itself: all
+            # columns must also approach the same bottom/internal flux.  The
+            # surface skin update is first applied at iteration two, so never
+            # certify a type-2 globe on its unadjusted first iteration.
+            surface_converged = true
+            if kwargs[:sol_type] == 2
+                bottom_fluxes = [atmos.flux_tot[end] for atmos in globe.atmos_arr]
+                flux_reference = median(bottom_fluxes)
+                surface_mismatch = maximum(abs.(bottom_fluxes .- flux_reference))
+                surface_scale = max(1.0, maximum(abs.(bottom_fluxes)))
+                surface_tol = globe_atol + globe_rtol * surface_scale
+                surface_converged = ((iter > 1) || restart_iteration) &&
+                                        (surface_mismatch <= surface_tol)
+                @info @sprintf("    Surface flux mismatch = %.2e W m-2 (tolerance %.2e)",
+                                surface_mismatch, surface_tol)
+            end
+
             conservative = multicol.redistribution_is_conservative(globe)
             conservative || @warn "Redistribution failed area-weighted conservation check"
-            conv = succ && source_converged && conservative
+            conv = succ && source_converged && surface_converged && conservative
+            globe.is_restart = false
 
             # Converged?
             conv && break

@@ -89,6 +89,74 @@ title = "unit-test"
 output_dir = "/"
 """)
     @test_throws ErrorException AGNI.open_config(cfg_unsafe)
+
+    # Restart paths are validated before a clean output directory can be removed.
+    restart_a = joinpath(tmpdir, "column_a.nc")
+    restart_b = joinpath(tmpdir, "column_b.nc")
+    write(restart_a, "a")
+    write(restart_b, "b")
+    function write_restart_cfg(path::String, restart_toml::String;
+                                output_dir::String=out_ok)
+        write(path, """
+title = "restart-test"
+[plots]
+[planet]
+[planet.globe]
+$restart_toml
+[execution]
+clean_output = true
+[physics]
+[files]
+output_dir = "$output_dir"
+""")
+    end
+    cfg_restart = joinpath(tmpdir, "cfg_restart.toml")
+    write_restart_cfg(cfg_restart,
+        "restart_files = [\"$restart_a\", \"$restart_b\"]")
+    parsed_restart = AGNI.open_config(cfg_restart)
+    @test parsed_restart["planet"]["globe"]["restart_files"] ==
+            [realpath(restart_a), realpath(restart_b)]
+
+    cfg_wrong_count = joinpath(tmpdir, "cfg_restart_wrong_count.toml")
+    write_restart_cfg(cfg_wrong_count,
+        "lons = [0.0, 180.0]\nrestart_files = [\"$restart_a\"]")
+    @test_throws ErrorException AGNI.open_config(cfg_wrong_count)
+
+    cfg_nonstring = joinpath(tmpdir, "cfg_restart_nonstring.toml")
+    write_restart_cfg(cfg_nonstring, "restart_files = [\"$restart_a\", 2]")
+    @test_throws ErrorException AGNI.open_config(cfg_nonstring)
+
+    cfg_duplicate = joinpath(tmpdir, "cfg_restart_duplicate.toml")
+    write_restart_cfg(cfg_duplicate,
+        "restart_files = [\"$restart_a\", \"$restart_a\"]")
+    @test_throws ErrorException AGNI.open_config(cfg_duplicate)
+
+    cfg_missing_restart = joinpath(tmpdir, "cfg_restart_missing.toml")
+    write_restart_cfg(cfg_missing_restart,
+        "restart_files = [\"$restart_a\", \"$(joinpath(tmpdir, "missing.nc"))\"]")
+    @test_throws ErrorException AGNI.open_config(cfg_missing_restart)
+
+    nested_out = joinpath(tmpdir, "clean_output")
+    mkpath(nested_out)
+    nested_restart = joinpath(nested_out, "atm.col001.nc")
+    write(nested_restart, "unsafe")
+    cfg_nested = joinpath(tmpdir, "cfg_restart_nested.toml")
+    write_restart_cfg(cfg_nested, "restart_files = [\"$nested_restart\"]";
+                        output_dir=nested_out)
+    @test_throws ErrorException AGNI.open_config(cfg_nested)
+
+    cfg_single = joinpath(tmpdir, "cfg_restart_single.toml")
+    write(cfg_single, """
+title = "restart-test"
+[plots]
+[planet]
+restart_files = ["$restart_a"]
+[execution]
+[physics]
+[files]
+output_dir = "$out_ok"
+""")
+    @test_throws ErrorException AGNI.open_config(cfg_single)
     rm(tmpdir; force=true, recursive=true)
 end
 
@@ -237,4 +305,3 @@ end
     @test !bad
     @test atmos_bad.rt_scheme == atmosphere.RT_GREYGAS
 end
-

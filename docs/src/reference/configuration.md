@@ -52,6 +52,7 @@ examples.
 | `redistribution_relaxation` | Dynamic Picard under-relaxation factor in $(0,1]$, default 0.5. |
 | `redistribution_ptop`, `redistribution_pbottom` | Optional explicit active-window pressures [bar]. They must be supplied together and override automatic optical-depth boundaries. |
 | `redistribution_tau_top`, `redistribution_tau_bottom` | Effective broadband thermal optical-depth thresholds for automatic boundaries; defaults 0.01 and 10.0. |
+| `restart_files` | Optional ordered array of absolute NetCDF paths, exactly one distinct file per column. Restores a multicolumn solve without modifying the input files. Restart files must be outside a cleaned output directory. |
 
 
 ## `[files]`

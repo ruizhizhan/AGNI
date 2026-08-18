@@ -16,6 +16,7 @@ module multicol
     # System libraries
     using Printf
     using Logging
+    using NCDatasets
     using Statistics: median
 
     # Local files
@@ -23,6 +24,7 @@ module multicol
     import ..species
     import ..energy
     import ..energy: skin_depth
+    import ..load
 
     const REDIST_PRESCRIBED = ("constant", "log_pressure_gaussian")
     const REDIST_DYNAMIC = ("static_energy_wind", "day_night_circulation")
@@ -520,6 +522,7 @@ module multicol
 
         # Meta parameters
         is_constructed::Bool               # whether the globe is constructed
+        is_restart::Bool                   # first outer iteration resumes a saved state
 
         # Worker atmosphere
         atmos_wrk::atmosphere.Atmos_t      # worker atmosphere for calculations
@@ -574,11 +577,13 @@ module multicol
     function construct!(globe::Globe_t, atmos::atmosphere.Atmos_t,
                             lons::Array{Float64,1},
                             lats::Array{Float64,1},
-                            redistribution::Redistribution_t
+                            redistribution::Redistribution_t;
+                            restart_files::Array{String,1}=String[]
                         )::Bool
 
         # Fail safe
         globe.is_constructed = false
+        globe.is_restart = false
         if !atmos.is_alloc
             @warn "Cannot construct globe because initial atmosphere is not allocated"
             return false
@@ -688,7 +693,14 @@ module multicol
 
         # Set the globe as constructed
         globe.is_constructed = true
-        if !initialize_redistribution!(globe)
+        if !isempty(restart_files)
+            if !_restore_restart!(globe, restart_files, atmos)
+                @warn "Could not restore multicolumn NetCDF restart state"
+                globe.is_constructed = false
+                return false
+            end
+            globe.is_restart = true
+        elseif !initialize_redistribution!(globe)
             @warn "Could not initialise heat-redistribution boundaries and sources"
             globe.is_constructed = false
             return false
@@ -697,6 +709,124 @@ module multicol
 
         return true
     end # end construct!
+
+    # Compare a required saved attribute with its configured value.
+    function _restart_attr_matches(ds::NCDataset, key::String, expected, column::Int64)::Bool
+        if !haskey(ds.attrib, key)
+            @warn "Restart column $column is missing required attribute '$key'"
+            return false
+        end
+        actual = ds.attrib[key]
+        matches = if expected isa AbstractFloat
+            actual isa Real && isapprox(Float64(actual), expected; rtol=1e-10, atol=1e-12)
+        else
+            string(actual) == string(expected)
+        end
+        matches || @warn "Restart column $column has incompatible '$key'" saved=actual configured=expected
+        return matches
+    end
+
+    function _restart_profile_matches(a::AbstractVector{<:Real},
+                                        b::AbstractVector{<:Real})::Bool
+        length(a) == length(b) || return false
+        return all(((isnan(x) && isnan(y)) ||
+                    isapprox(x, y; rtol=1e-10, atol=1e-12)) for (x, y) in zip(a, b))
+    end
+
+    """Restore distinct saved states and the frozen redistribution window for every column."""
+    function _restore_restart!(globe::Globe_t, restart_files::Array{String,1},
+                                configured::atmosphere.Atmos_t)::Bool
+        length(restart_files) == globe.ncol || return false
+        base_p = copy(configured.p)
+        base_pl = copy(configured.pl)
+        redist = globe.redistribution
+        required_variables = ("redist_power", "redist_q", "redist_mass_flux", "redist_tau_eff")
+
+        for i in 1:globe.ncol
+            path = restart_files[i]
+            column = globe.atmos_arr[i]
+            fixed_state = (
+                instellation=column.instellation,
+                s0_fact=column.s0_fact,
+                albedo_b=column.albedo_b,
+                zenith_degrees=column.zenith_degrees,
+                toa_heating=column.toa_heating,
+                flux_int=column.flux_int,
+                rp=column.rp,
+                grav_surf=column.grav_surf,
+                tmp_magma=column.tmp_magma,
+                skin_k=column.skin_k,
+            )
+            ds = Dataset(path, "r")
+            metadata_ok = all(haskey(ds, key) for key in required_variables)
+            metadata_ok || @warn "Restart column $i lacks saved redistribution arrays"
+            metadata_ok &= _restart_attr_matches(ds, "redistribution_sol_type", redist.sol_type, i)
+            metadata_ok &= _restart_attr_matches(ds, "redistribution_form", redist.form, i)
+            metadata_ok &= _restart_attr_matches(ds, "redistribution_role", redist.column_roles[i], i)
+            metadata_ok &= _restart_attr_matches(ds, "redistribution_area_weight", redist.area_weights[i], i)
+            metadata_ok &= _restart_attr_matches(ds, "redistribution_boundary_mode", redist.boundary_mode, i)
+            metadata_ok &= _restart_attr_matches(ds, "redistribution_tau_top", redist.tau_top, i)
+            metadata_ok &= _restart_attr_matches(ds, "redistribution_tau_bottom", redist.tau_bottom, i)
+            if redist.boundary_mode == "pressure"
+                metadata_ok &= _restart_attr_matches(ds, "redistribution_ptop_pa", redist.ptop, i)
+                metadata_ok &= _restart_attr_matches(ds, "redistribution_pbottom_pa", redist.pbottom, i)
+            end
+            close(ds)
+            metadata_ok || return false
+
+            load.load_ncdf!(column, path) || return false
+            if !all(isapprox.(column.p, base_p; rtol=1e-10, atol=0.0)) ||
+                    !all(isapprox.(column.pl, base_pl; rtol=1e-10, atol=0.0))
+                @warn "Restart column $i has an incompatible pressure grid"
+                return false
+            end
+            fixed_compatible = all(isapprox(getproperty(column, key), value;
+                                    rtol=1e-10, atol=1e-10)
+                                for (key, value) in pairs(fixed_state))
+            if !fixed_compatible
+                @warn "Restart column $i has fixed physics or forcing incompatible with the configuration"
+                return false
+            end
+            @info "Restored multicolumn restart column $i from '$path'"
+        end
+
+        first = globe.atmos_arr[1]
+        redist.ptop = first.redistribution_ptop_pa
+        redist.pbottom = first.redistribution_pbottom_pa
+        redist.tau_eff = copy(first.redistribution_tau_eff)
+        for (i, column) in enumerate(globe.atmos_arr[2:end])
+            idx = i + 1
+            if !isapprox(column.redistribution_ptop_pa, redist.ptop; rtol=1e-10, atol=1e-12) ||
+                    !isapprox(column.redistribution_pbottom_pa, redist.pbottom; rtol=1e-10, atol=1e-12) ||
+                    !_restart_profile_matches(column.redistribution_tau_eff, redist.tau_eff)
+                @warn "Restart column $idx has an incompatible frozen redistribution boundary"
+                return false
+            end
+        end
+        _set_active_mask!(redist, first) || return false
+        redist.boundary_initialized = true
+        outside = .!redist.active_mask
+        for (i, column) in enumerate(globe.atmos_arr)
+            if any(x -> !iszero(x), column.redistribution_power[outside]) ||
+                    any(x -> !iszero(x), column.redistribution_q[outside]) ||
+                    any(x -> !iszero(x), column.redistribution_mass_flux[outside])
+                @warn "Restart column $i has nonzero redistribution outside the frozen window"
+                return false
+            end
+            if !all(isapprox.(column.redistribution_q,
+                    column.redistribution_power ./ column.layer_σ; rtol=1e-10, atol=1e-12))
+                @warn "Restart column $i has inconsistent redistribution power and q"
+                return false
+            end
+        end
+        redistribution_is_conservative(globe) || return false
+        _check_direction!(globe)
+        _store_boundary_metadata!(globe)
+        globe.redistribution_change = 0.0
+        globe.redistribution_scale = maximum(abs.(vcat(
+            [column.redistribution_power for column in globe.atmos_arr]...)))
+        return true
+    end
 
     """
     **Copy arrays and other data from one atmosphere struct to another.**

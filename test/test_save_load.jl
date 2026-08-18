@@ -282,6 +282,11 @@ nc_file = joinpath(OUT_DIR, "test_atmos.nc")
         @test all(atmos2.pl .≈ atmos.pl)
         @test all(atmos2.tmp .≈ atmos.tmp)
         @test all(atmos2.tmpl .≈ atmos.tmpl)
+        @test all(atmos2.flux_tot .≈ atmos.flux_tot)
+        @test all(atmos2.flux_dif .≈ atmos.flux_dif)
+        @test all(atmos2.flux_cdct .≈ atmos.flux_cdct)
+        @test all(atmos2.flux_l .≈ atmos.flux_l)
+        @test all(atmos2.flux_deep .≈ atmos.flux_deep)
 
         # Check gas VMRs
         for gas in atmos.gas_names

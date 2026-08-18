@@ -449,4 +449,89 @@ end
         multicol.deconstruct!(globe)
         @test !globe.is_constructed
     end
+
+    # A two-file restart must preserve distinct column state, the frozen automatic
+    # boundary, and the old dynamic source used by the next under-relaxed update.
+    @testset "netcdf_restart_restores_columns_and_dynamic_picard_state" begin
+        atmos = _make_grey_atmos()
+        cfg = Dict{String,Any}(
+            "redistribution_sol_type" => "static_energy_wind",
+            "area_weights" => [0.4, 0.6],
+            "column_roles" => ["day", "night"],
+            "redistribution_wind_speed" => 0.2,
+            "redistribution_length_scale" => 1.0e7,
+            "redistribution_relaxation" => 0.25,
+        )
+        saved = _construct_globe(atmos, cfg)
+        day, night = saved.atmos_arr
+        day.tmp .= range(610.0, 760.0, length=day.nlev_c)
+        night.tmp .= range(430.0, 520.0, length=night.nlev_c)
+        day.tmp_surf = 705.0
+        night.tmp_surf = 495.0
+        day.skin_d = 0.031
+        night.skin_d = 0.074
+        day.flux_tot .= range(2.0, 7.0, length=day.nlev_l)
+        night.flux_tot .= range(3.0, 11.0, length=night.nlev_l)
+        day.flux_dif .= range(-1.0, 1.0, length=day.nlev_c)
+        night.flux_dif .= range(-2.0, 2.0, length=night.nlev_c)
+        atmosphere.calc_layer_props!(day)
+        atmosphere.calc_layer_props!(night)
+        profile = zeros(Float64, day.nlev_c)
+        profile[saved.redistribution.active_mask] .= range(-0.7, -0.2,
+            length=count(saved.redistribution.active_mask))
+        day.redistribution_power .= profile
+        night.redistribution_power .= -(0.4 / 0.6) .* profile
+        @. day.redistribution_q = day.redistribution_power / day.layer_σ
+        @. night.redistribution_q = night.redistribution_power / night.layer_σ
+        fill!(day.redistribution_mass_flux, 0.0)
+        fill!(night.redistribution_mass_flux, 0.0)
+
+        restart_files = [joinpath(OUT_DIR, "restart_day.nc"),
+                            joinpath(OUT_DIR, "restart_night.nc")]
+        AGNI.save.write_ncdf(day, restart_files[1])
+        AGNI.save.write_ncdf(night, restart_files[2])
+        old_power = [copy(day.redistribution_power), copy(night.redistribution_power)]
+        old_tau = copy(saved.redistribution.tau_eff)
+        multicol.deconstruct!(saved)
+
+        restored_redist = multicol.configure_redistribution(cfg, 2, atmos.rp)
+        restored = multicol.Globe_t()
+        @test multicol.construct!(restored, atmos, [0.0, 180.0], [0.0, 0.0],
+                                    restored_redist; restart_files=restart_files)
+        @test restored.is_restart
+        @test all(isapprox.(restored.atmos_arr[1].tmp,
+                            range(610.0, 760.0, length=day.nlev_c); rtol=0.0, atol=1e-12))
+        @test all(isapprox.(restored.atmos_arr[2].tmp,
+                            range(430.0, 520.0, length=night.nlev_c); rtol=0.0, atol=1e-12))
+        @test isapprox(restored.atmos_arr[1].tmp_surf, 705.0; rtol=0.0, atol=1e-12)
+        @test isapprox(restored.atmos_arr[2].tmp_surf, 495.0; rtol=0.0, atol=1e-12)
+        @test isapprox(restored.atmos_arr[1].skin_d, 0.031; rtol=0.0, atol=1e-14)
+        @test isapprox(restored.atmos_arr[2].skin_d, 0.074; rtol=0.0, atol=1e-14)
+        @test all(isapprox.(restored.redistribution.tau_eff, old_tau; rtol=0.0, atol=1e-12))
+        @test all(isapprox.(restored.atmos_arr[1].redistribution_power,
+                            old_power[1]; rtol=0.0, atol=1e-12))
+        @test all(isapprox.(restored.atmos_arr[2].redistribution_power,
+                            old_power[2]; rtol=0.0, atol=1e-12))
+        @test multicol.redistribution_is_conservative(restored)
+        outside = .!restored.redistribution.active_mask
+        @test all(iszero, restored.atmos_arr[1].redistribution_power[outside])
+        @test all(iszero, restored.atmos_arr[2].redistribution_q[outside])
+
+        target = multicol._wind_power(restored)
+        @test multicol.set_redist!(restored; apply_relaxation=true)
+        for i in 1:2
+            expected = @. old_power[i] + 0.25 * (target[i] - old_power[i])
+            expected[outside] .= 0.0
+            @test all(isapprox.(restored.atmos_arr[i].redistribution_power,
+                                expected; rtol=1e-12, atol=1e-12))
+        end
+
+        incompatible = deepcopy(cfg)
+        incompatible["column_roles"] = ["night", "day"]
+        bad_redist = multicol.configure_redistribution(incompatible, 2, atmos.rp)
+        bad_globe = multicol.Globe_t()
+        @test !multicol.construct!(bad_globe, atmos, [0.0, 180.0], [0.0, 0.0],
+                                    bad_redist; restart_files=restart_files)
+        multicol.deconstruct!(restored)
+    end
 end

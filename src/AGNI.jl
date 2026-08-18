@@ -180,6 +180,45 @@ module AGNI
             error("Output directory is unsafe; cannot be used!\n       Got: $out_path")
         end
 
+        if haskey(cfg_dict["planet"], "restart_files")
+            error("planet.restart_files is only valid as planet.globe.restart_files for multicolumn runs")
+        end
+
+        # Validate restart inputs before `main` can clean the output directory.
+        if haskey(cfg_dict["planet"], "globe") &&
+                haskey(cfg_dict["planet"]["globe"], "restart_files")
+            restart_files = cfg_dict["planet"]["globe"]["restart_files"]
+            if !(restart_files isa AbstractVector) ||
+                    any(path -> !(path isa AbstractString), restart_files)
+                error("planet.globe.restart_files must be an array of file paths")
+            end
+            isempty(restart_files) && error("planet.globe.restart_files cannot be empty")
+            globe_cfg = cfg_dict["planet"]["globe"]
+            if haskey(globe_cfg, "lons") && (globe_cfg["lons"] isa AbstractVector) &&
+                    (length(restart_files) != length(globe_cfg["lons"]))
+                error("planet.globe.restart_files must contain one file per column")
+            end
+            resolved = String[]
+            for path in restart_files
+                isfile(path) || error("Cannot find multicolumn restart file '$path'")
+                push!(resolved, realpath(path))
+            end
+            length(unique(resolved)) == length(resolved) ||
+                error("planet.globe.restart_files must contain distinct files")
+            if Bool(get(cfg_dict["execution"], "clean_output", false))
+                output_root = ispath(out_path) ? realpath(out_path) : normpath(out_path)
+                for path in resolved
+                    restart_path = normpath(path)
+                    relative = relpath(restart_path, output_root)
+                    outside = (relative == "..") || startswith(relative, ".." * string(Base.Filesystem.path_separator))
+                    if !outside
+                        error("Restart file '$path' is inside the clean output directory")
+                    end
+                end
+            end
+            cfg_dict["planet"]["globe"]["restart_files"] = resolved
+        end
+
         # looks good
         return cfg_dict
     end
@@ -652,13 +691,22 @@ module AGNI
             end
             lons = Float64.(globe_cfg["lons"])
             lats = Float64.(globe_cfg["lats"])
+            restart_files = String[]
+            if haskey(globe_cfg, "restart_files")
+                restart_files = String.(globe_cfg["restart_files"])
+                if length(restart_files) != length(lons)
+                    @error "Config: globe.restart_files must contain one file per column"
+                    return false
+                end
+                @info "Restarting $(length(restart_files)) multicolumn columns from NetCDF; globe_iters is the maximum number of additional globe iterations"
+            end
             redist = multicol.configure_redistribution(globe_cfg, length(lons), atmos.rp)
             isnothing(redist) && return false
 
             # construct globe object
             @debug "Setup globe"
             if !multicol.construct!(globe, atmos,
-                                lons, lats, redist)
+                                lons, lats, redist; restart_files=restart_files)
                 @error "Could not construct globe object"
                 return false
             end

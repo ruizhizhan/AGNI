@@ -99,6 +99,11 @@ module load
             atmos.flux_u =      ds["fl_U"][:]
             atmos.flux_d =      ds["fl_D"][:]
             atmos.flux_cdry =   ds["fl_cnvct"][:]
+            atmos.flux_cdct =   ds["fl_cndct"][:]
+            atmos.flux_l =      ds["fl_latent"][:]
+            atmos.flux_deep =   ds["fl_deep"][:]
+            atmos.flux_tot =    ds["fl_tot"][:]
+            atmos.flux_dif =    ds["fl_dif"][:]
             atmos.cloud_arr_l = ds["cloud_mmr"][:]
             if haskey(ds, "redist_power")
                 atmos.redistribution_power .= ds["redist_power"][:]
@@ -117,6 +122,11 @@ module load
             input_gases::Array{String,1} = []
             for i in 1:num_gas
                 push!(input_gases, strip(String(raw_gases[:,i])))
+            end
+            if input_gases != atmos.gas_names
+                @warn "Cannot load NetCDF file with mismatching gases or gas order"
+                close(ds)
+                return false
             end
 
             # gas VMRs
